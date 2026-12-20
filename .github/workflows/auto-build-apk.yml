@@ -45,26 +45,29 @@ jobs:
 
       - name: Check & Update sing-box and Xray-core
         id: update_cores
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
           UPDATED=false
+          GH_HDR=(-H "Authorization: Bearer ${GITHUB_TOKEN}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
 
           # 1. Check latest sing-box
-          CUR_SB=$(grep -oP 'github\.com/sagernet/sing-box\s+v\K[^\s]+' go-core/go.mod || echo "1.14.3")
-          LATEST_SB=$(curl -fsSL https://api.github.com/repos/SagerNet/sing-box/releases/latest | jq -r '.tag_name' | sed 's/^v//')
-          echo "sing-box: current=$CUR_SB latest=$LATEST_SB"
+          CUR_SB=$(grep -oP 'github\.com/sagernet/sing-box\s+v\K[^\s]+' go-core/go.mod || echo "1.14.9")
+          LATEST_SB=$(curl -fsSL "${GH_HDR[@]}" https://api.github.com/repos/SagerNet/sing-box/releases/latest | jq -r '.tag_name // empty' | sed 's/^v//' || true)
+          echo "sing-box: current=$CUR_SB latest=${LATEST_SB:-unavailable}"
           if [ -n "$LATEST_SB" ] && [ "$LATEST_SB" != "$CUR_SB" ]; then
             (cd go-core && go get "github.com/sagernet/sing-box@v${LATEST_SB}" && go mod tidy) && CUR_SB="$LATEST_SB" && UPDATED=true || true
           fi
 
           # 2. Check latest Xray-core (libxray.so arm64-v8a)
           CUR_XR=$(grep -oP 'CURRENT_XRAY_VERSION\s*=\s*"\K[^"]+' app/src/main/java/com/sherme/vpn/UpdateChecker.kt || echo "26.11.9")
-          XR_JSON=$(curl -fsSL https://api.github.com/repos/XTLS/Xray-core/releases/latest)
-          LATEST_XR=$(echo "$XR_JSON" | jq -r '.tag_name' | sed 's/^v//')
-          echo "Xray-core: current=$CUR_XR latest=$LATEST_XR"
+          XR_JSON=$(curl -fsSL "${GH_HDR[@]}" https://api.github.com/repos/XTLS/Xray-core/releases/latest || true)
+          LATEST_XR=$(echo "$XR_JSON" | jq -r '.tag_name // empty' 2>/dev/null | sed 's/^v//' || true)
+          echo "Xray-core: current=$CUR_XR latest=${LATEST_XR:-unavailable}"
           if [ -n "$LATEST_XR" ] && [ "$LATEST_XR" != "$CUR_XR" ]; then
-            XR_URL=$(echo "$XR_JSON" | jq -r '.assets[] | select(.name=="Xray-android-arm64-v8a.zip") | .browser_download_url')
+            XR_URL=$(echo "$XR_JSON" | jq -r '.assets[]? | select(.name=="Xray-android-arm64-v8a.zip") | .browser_download_url' 2>/dev/null || true)
             if [ -n "$XR_URL" ]; then
               curl -fsSL "$XR_URL" -o /tmp/xray.zip
               unzip -o /tmp/xray.zip xray -d /tmp/xray_out

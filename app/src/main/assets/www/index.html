@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Sherme</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="mobile.css" />
+</head>
+<body data-theme="dark">
+  <!-- Единая верхняя группа (topbar + цепочка маршрута в одном потоке — никогда не налезают друг на друга) -->
+  <div class="top-chrome" id="topChrome">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-cluster">
+          <span class="app-name">SHERME</span>
+          <span class="sep">//</span>
+          <span class="conn-indicator" id="statusDot"></span>
+          <span class="conn-text" id="statusBadge">OFFLINE</span>
+        </div>
+        <div class="telemetry-cluster">
+          <span class="uptime-badge hidden" id="uptimeBadge">00:00:00</span>
+          <span class="traffic-badge hidden" id="trafficBadge">↓ 0 KB/s · ↑ 0 KB/s</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button class="btn btn-sm" id="btnThemeToggle" title="Сменить тему глобуса (Monolith / Cyberpunk / Blueprint / 2D Flat)">тема: монолит</button>
+        <button class="btn btn-sm" id="btnHudToggle" title="Показать/скрыть плавающий HUD со спидометром">HUD</button>
+        <button class="btn btn-sm" id="btnMmdbStatus" title="Нажмите для скачивания/обновления базы MaxMind">MMDB: API</button>
+        <button class="btn btn-sm" id="btnSpeedTest" title="Замерить скорость через туннель (10 МБ)">speedtest</button>
+        <button class="btn btn-fast desktop-only-inline" id="btnQuickBest" title="Подключиться к узлу с минимальным пингом">⚡ auto</button>
+        <button class="btn desktop-only-inline" id="btnOpenSubs">+ Профили</button>
+        <button class="btn desktop-only-inline" id="btnOpenSettings">Конфиг / Маршруты</button>
+      </div>
+    </header>
+
+    <!-- Панель маршрута: ISP ──► NODE (или ISP ──► ENTRY ──► EXIT при каскаде) -->
+    <div class="route-chain-bar" id="routeChainBar">
+      <div class="hop-item">
+        <span class="hop-dot dot-source"></span>
+        <span class="hop-label">ISP:</span>
+        <span class="hop-val" id="hopSourceText">определение...</span>
+      </div>
+
+      <span class="hop-arrow" id="hopNodeArrow">──►</span>
+      <div class="hop-item" id="hopNodeWrap">
+        <span class="hop-dot dot-exit" id="hopNodeDot"></span>
+        <span class="hop-label" id="hopNodeLabel">NODE:</span>
+        <span class="hop-val muted" id="hopCascadeText">--</span>
+      </div>
+
+      <span class="hop-arrow hidden" id="hopExitArrow">──►</span>
+      <div class="hop-item hidden" id="hopExitWrap">
+        <span class="hop-dot dot-exit"></span>
+        <span class="hop-label">EXIT:</span>
+        <span class="hop-val ping-ok" id="hopExitText">--</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3D-шар / 2D Canvas -->
+  <div id="globe-container">
+    <canvas id="flat2d-canvas" class="hidden"></canvas>
+  </div>
+
+  <!-- Мобильная плашка быстрого подключения одной рукой (видна поверх глобуса над доком) -->
+  <div class="mobile-quick-bar" id="mobileQuickBar">
+    <div class="mqb-info" id="mqbOpenNodes">
+      <span class="mqb-status-dot" id="mqbDot"></span>
+      <div class="mqb-text">
+        <div class="mqb-title" id="mqbNodeTitle">Не подключено</div>
+        <div class="mqb-sub" id="mqbNodeSub">Нажмите для выбора узла</div>
+      </div>
+    </div>
+    <button class="btn btn-fast mqb-action" id="mqbActionBtn">⚡ Авто</button>
+  </div>
+
+  <!-- Плавающий виджет HUD (спидометр и статус) -->
+  <div id="floatingHud" class="floating-hud hidden">
+    <div class="hud-header">
+      <span class="hud-title">⚡ SHERME HUD</span>
+      <button class="hud-close" id="btnHudClose">×</button>
+    </div>
+    <div class="hud-body">
+      <div class="hud-speed-row">
+        <div class="hud-speed-block down">
+          <span class="hud-label">СКАЧИВАНИЕ</span>
+          <span class="hud-val" id="hudDownSpeed">0.0 KB/s</span>
+        </div>
+        <div class="hud-speed-block up">
+          <span class="hud-label">ОТДАЧА</span>
+          <span class="hud-val" id="hudUpSpeed">0.0 KB/s</span>
+        </div>
+      </div>
+      <div class="hud-meta-row">
+        <div class="hud-meta-item">
+          <span class="muted">УЗЕЛ:</span>
+          <strong id="hudNodeName">не подключен</strong>
+        </div>
+        <div class="hud-meta-item">
+          <span class="muted">ПИНГ:</span>
+          <span id="hudPing" class="ping-ok">--</span>
+        </div>
+      </div>
+      <div class="hud-actions">
+        <button class="btn btn-sm btn-fast" id="hudBtnQuickBest">⚡ auto</button>
+        <button class="btn btn-sm btn-danger hidden" id="hudBtnDisconnect">стоп</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Тултип при наведении на точку глобуса -->
+  <div id="globeTooltip" class="globe-tooltip hidden"></div>
+
+  <!-- Терминальное уведомление -->
+  <div id="toastBox" class="toast hidden"></div>
+
+  <!-- Нижняя выдвижная панель (УЗЛЫ + ЛОГ + быстрые вкладки Профили / Конфиг на мобильном) -->
+  <section class="drawer collapsed" id="bottomSheet">
+    <div class="drawer-bar" id="sheetToggle">
+      <div class="drawer-grip" id="drawerGrip"></div>
+
+      <div class="drawer-bar-left" onclick="event.stopPropagation()">
+        <button class="tab-btn active" id="tabNodesBtn">
+          <span id="sheetTitle">УЗЛЫ</span>
+          <span class="muted" id="serverCountBadge">[0]</span>
+        </button>
+        <button class="tab-btn" id="tabLogsBtn">
+          ЛОГ
+          <span class="err-dot hidden" id="logErrDot"></span>
+        </button>
+        <button class="tab-btn mobile-dock-btn" id="btnDockSubs">+ ПРОФИЛЬ</button>
+        <button class="tab-btn mobile-dock-btn" id="btnDockSettings">⚙ КОНФИГ</button>
+        <button class="btn-inline drawer-expanded-only" id="btnFavFilter" title="Показать только избранные (★)">★ все</button>
+        <button class="btn-inline hidden drawer-expanded-only" id="btnResetFilter">сброс ×</button>
+        <button class="btn-inline drawer-collapse-btn drawer-expanded-only" id="btnCollapseDrawer" title="Свернуть панель">▾</button>
+      </div>
+
+      <div class="drawer-bar-right drawer-expanded-only" onclick="event.stopPropagation()">
+        <input type="text" id="searchInput" class="input-compact" placeholder="поиск (vsm, vless, hy2, de...)" />
+        <button class="btn btn-sm" id="btnPingAll">ping</button>
+        <button class="btn btn-sm" id="btnClearLogs" style="display:none;">очистить</button>
+        <button class="btn btn-sm btn-danger hidden" id="btnMainDisconnect">stop</button>
+      </div>
+    </div>
+
+    <!-- Вкладка 1: Список / Таблица серверов -->
+    <div class="drawer-body" id="nodesPanel">
+      <table class="node-table">
+        <thead>
+          <tr>
+            <th style="width: 34px; text-align: center;">★</th>
+            <th style="width: 210px;">ЛОКАЦИЯ</th>
+            <th>УЗЕЛ</th>
+            <th style="width: 170px;">ПРОТОКОЛ</th>
+            <th style="width: 85px;">ПИНГ</th>
+            <th style="width: 175px; text-align: right;">ДЕЙСТВИЕ</th>
+          </tr>
+        </thead>
+        <tbody id="serverTableBody"></tbody>
+      </table>
+    </div>
+
+    <!-- Вкладка 2: Живой журнал ядра и ошибок -->
+    <div class="drawer-body hidden" id="logsPanel">
+      <div class="drawer-log-stream" id="logConsole"></div>
+    </div>
+  </section>
+
+  <!-- Модальное окно 1: Профили, Подписки и Бэкап -->
+  <div class="overlay hidden" id="subsModal">
+    <div class="dialog">
+      <div class="dialog-head">
+        <span>ПРОФИЛИ, ПОДПИСКИ И БЭКАП</span>
+        <button class="btn-close" data-close="subsModal">×</button>
+      </div>
+
+      <div class="dialog-content">
+        <div id="subsImportError" class="import-error-banner hidden"></div>
+        <div class="field-block">
+          <label class="field-label">Импорт ключей и JSON (vsm, vless, hy2, wg/awg, sing-box/Xray JSON, мульти-JSON автовыбор)</label>
+          <textarea id="rawLinksInput" rows="3" placeholder="vsm://...&#10;vless://...&#10;или вставьте sing-box / Xray JSON (1 или несколько серверов — создастся ⚡ Авто-выбор)..."></textarea>
+          <div class="row-between action-wrap">
+            <span class="muted hint-text">Поддерживаются VSM (vsm:// и client.json), WireGuard/AWG .conf, sherme:// и вставка из буфера</span>
+            <div class="btn-group">
+              <button class="btn btn-sm" id="btnPasteRawLinks" title="Вставить из буфера">📋 Вставить</button>
+              <button class="btn btn-accent" id="btnAddRawLinks">Импортировать</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="line-sep"></div>
+
+        <div class="field-block">
+          <div class="row-between">
+            <label class="field-label">Подписки по URL</label>
+            <button class="btn btn-sm" id="btnUpdateSubs">обновить все</button>
+          </div>
+          <div class="sub-row">
+            <input type="text" id="subNameInput" placeholder="Имя подписки" />
+            <input type="text" id="subUrlInput" placeholder="https://..." />
+            <div class="btn-group sub-row-btns">
+              <button class="btn btn-sm" id="btnPasteSubUrl" title="Вставить ссылку из буфера">📋 Вставить</button>
+              <button class="btn btn-accent" id="btnAddSub">Добавить</button>
+            </div>
+          </div>
+          <div class="sub-list" id="subListContainer"></div>
+        </div>
+
+        <div class="line-sep"></div>
+
+        <div class="field-block">
+          <div class="row-between action-wrap">
+            <label class="field-label">Резервная копия состояния (JSON)</label>
+            <div class="btn-group">
+              <button class="btn btn-sm" id="btnExportBackup">Экспорт</button>
+              <button class="btn btn-sm" id="btnImportBackup">Импорт</button>
+            </div>
+          </div>
+          <textarea id="backupJsonInput" rows="2" placeholder="Вставьте JSON резервной копии для восстановления или нажмите «Экспорт»..."></textarea>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно 2: Конфигурация, Маршрутизация приложений/доменов и Обновления -->
+  <div class="overlay hidden" id="settingsModal">
+    <div class="dialog dialog-wide">
+      <div class="dialog-head">
+        <div class="settings-tabs-wrap">
+          <button class="tab-btn active" data-cfg-tab="cfgCore">ЯДРО И ЗАЩИТА</button>
+          <button class="tab-btn" data-cfg-tab="cfgRouting">МАРШРУТЫ</button>
+          <button class="tab-btn" data-cfg-tab="cfgSystem">СИСТЕМА И ЯДРА</button>
+        </div>
+        <button class="btn-close" data-close="settingsModal">×</button>
+      </div>
+
+      <div class="dialog-content">
+        <!-- Вкладка А: Ядро и защита -->
+        <div class="cfg-pane" id="cfgCore">
+          <div class="grid-2">
+            <div class="desktop-only">
+              <label class="field-label">Режим работы</label>
+              <select id="setMode">
+                <option value="tun" selected>Android VPN (TUN — весь трафик)</option>
+                <option value="proxy">Локальный прокси (127.0.0.1:2080)</option>
+              </select>
+            </div>
+
+            <div class="desktop-only">
+              <label class="field-label">Стек TUN</label>
+              <select id="setTunStack">
+                <option value="gvisor" selected>gvisor</option>
+                <option value="system">system</option>
+                <option value="mixed">mixed</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="field-label">Базовый режим маршрутизации</label>
+              <select id="setRouteMode">
+                <option value="all">Весь трафик через VPN</option>
+                <option value="ru_bypass">Обход РФ (.ru / .рф / VK / Банки напрямую)</option>
+                <option value="custom">Только выбранные приложения и домены</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="field-label">Защищённый DNS (DoH)</label>
+              <select id="setRemoteDns">
+                <option value="1.1.1.1">1.1.1.1 (Cloudflare)</option>
+                <option value="8.8.8.8">8.8.8.8 (Google)</option>
+                <option value="9.9.9.9">9.9.9.9 (Quad9)</option>
+                <option value="94.140.14.14">94.140.14.14 (AdGuard DNS)</option>
+                <option value="custom">Свой DoH / IP сервер...</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="customDnsWrap" class="hidden" style="margin-top: 6px;">
+            <label class="field-label">Пользовательский DNS (IP или https://.../dns-query)</label>
+            <input type="text" id="setCustomDns" placeholder="например: https://dns.adguard-dns.com/dns-query или 1.0.0.1" />
+          </div>
+
+          <div class="checks-row" style="margin-top: 10px;">
+            <label class="check-item">
+              <input type="checkbox" id="setKillSwitch" checked />
+              <span>Kill Switch (strict_route — блокировать трафик в обход VPN при обрыве)</span>
+            </label>
+            <label class="check-item">
+              <input type="checkbox" id="setDnsLeak" checked />
+              <span>DNS Leak Guard (защита от утечек IPv6 и прямого DNS)</span>
+            </label>
+            <label class="check-item">
+              <input type="checkbox" id="setTlsFragment" />
+              <span>TLS Fragmentation &amp; Padding (обход DPI / ТСПУ через фрагментацию ClientHello)</span>
+            </label>
+            <label class="check-item">
+              <input type="checkbox" id="setWebRtcProtection" checked />
+              <span>WebRTC Leak Shield (блокировка STUN портов 3478/5349)</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Вкладка Б: Маршрутизация приложений и доменов + Пресеты -->
+        <div class="cfg-pane hidden" id="cfgRouting">
+          <div class="field-block">
+            <div class="row-between action-wrap">
+              <label class="field-label">Пресеты маршрутизации</label>
+              <button class="btn btn-sm btn-fast" id="btnOpenSavePreset">+ Сохранить пресет</button>
+            </div>
+            <div class="preset-chips" id="presetChipsContainer" style="margin-bottom: 10px;"></div>
+          </div>
+
+          <div class="line-sep"></div>
+
+          <div class="grid-2">
+            <div>
+              <label class="field-label">Приложения через VPN (package name через запятую)</label>
+              <textarea id="setProxyProcesses" rows="2" placeholder="com.discord, com.google.android.youtube, org.telegram.messenger"></textarea>
+            </div>
+            <div>
+              <label class="field-label">Приложения НАПРЯМУЮ мимо VPN (package name)</label>
+              <textarea id="setDirectProcesses" rows="2" placeholder="ru.sberbankmobile, com.idamob.tinkoff.android, ru.ozon.app.android"></textarea>
+            </div>
+            <div>
+              <label class="field-label">Домены через VPN (суффиксы через запятую)</label>
+              <textarea id="setProxyDomains" rows="2" placeholder="youtube.com, googlevideo.com, discord.gg, ntc.party"></textarea>
+            </div>
+            <div>
+              <label class="field-label">Домены НАПРЯМУЮ мимо VPN</label>
+              <textarea id="setDirectDomains" rows="2" placeholder="vk.com, yandex.ru, gosuslugi.ru, ozon.ru"></textarea>
+            </div>
+          </div>
+          <div>
+            <label class="field-label">Блокировка доменов (реклама / трекеры -> reject)</label>
+            <input type="text" id="setBlockDomains" placeholder="doubleclick.net, google-analytics.com, ads.tiktok.com" />
+          </div>
+        </div>
+
+        <!-- Вкладка В: Система, Обновления ядер и база MaxMind -->
+        <div class="cfg-pane hidden" id="cfgSystem">
+          <div class="field-block">
+            <label class="field-label">Поведение приложения</label>
+            <div class="checks-row" style="margin-bottom: 12px;">
+              <label class="check-item desktop-only">
+                <input type="checkbox" id="setMinimizeToTray" checked />
+                <span>Сворачивать в системный трей при закрытии окна</span>
+              </label>
+              <label class="check-item desktop-only">
+                <input type="checkbox" id="setAutoStart" />
+                <span>Автозапуск при старте системы</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="setAutoConnect" />
+                <span>Автоподключение к лучшему серверу при запуске</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="setFailover" checked />
+                <span>Автоматический Failover (переключение на резервный узел при сбое)</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="setAutoUpdateSubs" checked />
+                <span>Автообновление подписок в фоне</span>
+              </label>
+              <label class="check-item">
+                <input type="checkbox" id="setAutoCheckUpdates" checked />
+                <span>Автоматически проверять обновления APK и ядер (sing-box / Xray / VSM)</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="line-sep"></div>
+
+          <div class="field-block">
+            <div class="row-between action-wrap">
+              <label class="field-label">Версии ядер и автообновление APK</label>
+              <button class="btn btn-sm btn-fast" id="btnCheckCoreUpdatesManual">Проверить обновления</button>
+            </div>
+            <div class="sub-item" style="margin-bottom: 6px;">
+              <div>
+                <div><strong>sing-box + VSM</strong>: <span id="lblSingBoxVer" class="muted">1.14.9</span></div>
+                <div class="muted" style="font-size:10px;">Основное ядро (VLESS, Hy2, TUIC, SS, WG) + встроенный VSM</div>
+              </div>
+              <button class="btn btn-sm" id="btnUpdateSingBoxSingle">Обновить</button>
+            </div>
+            <div class="sub-item">
+              <div>
+                <div><strong>Xray-core</strong>: <span id="lblXrayVer" class="muted">проверка...</span></div>
+                <div class="muted" style="font-size:10px;">Встроенный libxray.so (XTLS Reality, XHTTP, VLESS)</div>
+              </div>
+              <button class="btn btn-sm" id="btnUpdateXraySingle">Обновить</button>
+            </div>
+          </div>
+
+          <div class="line-sep"></div>
+
+          <div class="field-block">
+            <label class="field-label">Локальная сеть (LAN Sharing)</label>
+            <div class="checks-row" style="margin-bottom: 8px;">
+              <label class="check-item">
+                <input type="checkbox" id="setAllowLAN" />
+                <span>Раздавать прокси по Wi-Fi (Allow LAN, порт 2080)</span>
+              </label>
+            </div>
+            <div id="lanShareInfo" class="hidden sub-item" style="background:#18181c; padding:8px 12px; border-radius:4px;">
+              <div>
+                <div style="color:#38bdf8; font-weight:600;">Адрес прокси в Wi-Fi:</div>
+                <div id="lanShareAddressText" style="font-family:monospace; margin-top:2px;">--</div>
+              </div>
+              <button class="btn btn-sm" id="btnCopyLanAddress">Копировать</button>
+            </div>
+          </div>
+
+          <div class="line-sep"></div>
+
+          <div class="field-block">
+            <label class="field-label">Офлайн геобаза MaxMind GeoLite2-City (.mmdb)</label>
+            <div class="sub-item">
+              <div>
+                <div id="mmdbInfoText">Точное офлайн-определение городов без лимитов API</div>
+                <div class="muted" style="font-size:10px;">Встроена в APK (bin/GeoLite2-City.mmdb)</div>
+              </div>
+              <button class="btn btn-accent btn-sm" id="btnDownloadMmdb">Обновить MMDB</button>
+            </div>
+          </div>
+
+          <div class="field-block desktop-only">
+            <div class="line-sep"></div>
+            <label class="field-label">Интеграция с браузером (Deep Links)</label>
+            <div class="sub-item">
+              <div>
+                <div>Схема <strong>sherme://</strong></div>
+                <div class="muted" style="font-size:10px;">Добавление подписок и серверов с сайтов</div>
+              </div>
+              <button class="btn btn-sm" id="btnRegisterProto">Перерегистрировать</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="line-sep"></div>
+
+        <div class="row-end">
+          <button class="btn btn-accent full-width-mobile" id="btnSaveSettings">Сохранить конфигурацию</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно 3: Ручное изменение локации сервера (SetManualGeo) -->
+  <div class="overlay hidden" id="geoEditModal">
+    <div class="dialog" style="max-width: 460px;">
+      <div class="dialog-head">
+        <span>ЛОКАЦИЯ УЗЛА НА ГЛОБУСЕ</span>
+        <button class="btn-close" data-close="geoEditModal">×</button>
+      </div>
+      <div class="dialog-content">
+        <input type="hidden" id="geoEditServerId" />
+        <label class="field-label">Быстрый выбор города (если IP базы ошибся)</label>
+        <div class="preset-chips" id="geoPresetChips">
+          <button class="btn btn-sm" data-preset="RU|Россия|Ростов-на-Дону|47.2357|39.7015">Ростов-на-Дону</button>
+          <button class="btn btn-sm" data-preset="RU|Россия|Санкт-Петербург|59.9343|30.3351">Санкт-Петербург</button>
+          <button class="btn btn-sm" data-preset="RU|Россия|Москва|55.7558|37.6173">Москва</button>
+          <button class="btn btn-sm" data-preset="RU|Россия|Екатеринбург|56.8389|60.6057">Екатеринбург</button>
+          <button class="btn btn-sm" data-preset="RU|Россия|Новосибирск|55.0084|82.9357">Новосибирск</button>
+          <button class="btn btn-sm" data-preset="DE|Германия|Франкфурт|50.1109|8.6821">Франкфурт</button>
+          <button class="btn btn-sm" data-preset="NL|Нидерланды|Амстердам|52.3676|4.9041">Амстердам</button>
+          <button class="btn btn-sm" data-preset="FI|Финляндия|Хельсинки|60.1699|24.9384">Хельсинки</button>
+          <button class="btn btn-sm" data-preset="TR|Турция|Стамбул|41.0082|28.9784">Стамбул</button>
+          <button class="btn btn-sm" data-preset="KZ|Казахстан|Алматы|43.2220|76.8512">Алматы</button>
+        </div>
+
+        <div class="line-sep"></div>
+
+        <div class="grid-2">
+          <div>
+            <label class="field-label">Код страны (ISO)</label>
+            <input type="text" id="geoEditCode" placeholder="RU, DE, NL..." />
+          </div>
+          <div>
+            <label class="field-label">Страна</label>
+            <input type="text" id="geoEditCountry" placeholder="Россия" />
+          </div>
+          <div>
+            <label class="field-label">Город</label>
+            <input type="text" id="geoEditCity" placeholder="Ростов-на-Дону" />
+          </div>
+          <div>
+            <label class="field-label">Широта / Долгота</label>
+            <div style="display:flex; gap:6px;">
+              <input type="text" id="geoEditLat" placeholder="47.23" />
+              <input type="text" id="geoEditLon" placeholder="39.70" />
+            </div>
+          </div>
+        </div>
+
+        <div class="row-end" style="margin-top: 8px;">
+          <button class="btn btn-accent full-width-mobile" id="btnSaveManualGeo">Привязать координаты</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно 4: QR-код узла для мобильных устройств -->
+  <div class="overlay hidden" id="qrModal">
+    <div class="dialog" style="max-width: 400px; text-align: center;">
+      <div class="dialog-head">
+        <span id="qrModalTitle">QR-КОД ПОДКЛЮЧЕНИЯ</span>
+        <button class="btn-close" data-close="qrModal">×</button>
+      </div>
+      <div class="dialog-content">
+        <div id="qrCodeContainer" class="qr-container"></div>
+        <div class="muted" style="margin: 10px 0 6px 0; font-size: 11px;" id="qrNodeRemark">Отсканируйте камерой телефона (Sherme, v2rayNG, Streisand)</div>
+        <textarea id="qrLinkText" readonly rows="3" style="font-size:11px; width:100%; word-break:break-all;"></textarea>
+        <div class="row-end" style="margin-top: 8px;">
+          <button class="btn btn-accent full-width-mobile" id="btnCopyQrLink">Скопировать ключ</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно 5: Создание пользовательского пресета -->
+  <div class="overlay hidden" id="savePresetModal">
+    <div class="dialog" style="max-width: 420px;">
+      <div class="dialog-head">
+        <span>СОХРАНЕНИЕ ПРЕСЕТА МАРШРУТИЗАЦИИ</span>
+        <button class="btn-close" data-close="savePresetModal">×</button>
+      </div>
+      <div class="dialog-content">
+        <label class="field-label">Название пресета</label>
+        <input type="text" id="presetNameInput" placeholder="например: Стримы и Гейминг" />
+        <label class="field-label" style="margin-top: 8px;">Краткое описание</label>
+        <input type="text" id="presetDescInput" placeholder="Discord, Twitch через VPN, игры напрямую..." />
+        <div class="row-end" style="margin-top: 14px;">
+          <button class="btn btn-accent full-width-mobile" id="btnConfirmSavePreset">Сохранить пресет</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно 6: Всплывающее окно авто-обновления APK и ядер -->
+  <div class="overlay hidden" id="updateModal">
+    <div class="dialog" style="max-width: 480px;">
+      <div class="dialog-head">
+        <span>⚡ ОБНОВЛЕНИЕ APK И ЯДЕР</span>
+        <button class="btn-close" data-close="updateModal">×</button>
+      </div>
+      <div class="dialog-content">
+        <div class="muted" style="margin-bottom: 12px; font-size: 11px;">
+          Обнаружены обновления. При наличии новой автосборки APK на GitHub обновление скачается и установится в один тап:
+        </div>
+        <div id="updateCoresList" class="update-cores-list"></div>
+
+        <div id="updateProgressWrap" class="hidden" style="margin-top: 14px;">
+          <div class="row-between" style="font-size: 11px; margin-bottom: 4px;">
+            <span id="updateProgressStatus" style="color: #38bdf8;">Загрузка обновления...</span>
+            <span id="updateProgressPercent" style="font-weight: 600;">0%</span>
+          </div>
+          <div class="progress-bar-bg">
+            <div id="updateProgressBar" class="progress-bar-fill" style="width: 0%;"></div>
+          </div>
+        </div>
+
+        <div class="line-sep"></div>
+
+        <div class="row-between action-wrap">
+          <button class="btn btn-sm" data-close="updateModal">Позже</button>
+          <button class="btn btn-accent" id="btnApplyAllUpdates">Обновить всё</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="sherme-mobile.js"></script>
+  <script src="three.min.js"></script>
+  <script src="OrbitControls.js"></script>
+  <script src="qrcode.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>

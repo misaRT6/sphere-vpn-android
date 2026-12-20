@@ -1,0 +1,594 @@
+package rutwisvpn
+
+import (
+	"context"
+	"crypto/ecdh"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/hashicorp/yamux"
+
+	"sherme-core/pkg/camouflage"
+	"sherme-core/pkg/proto"
+)
+
+type ClientConfig struct {
+	SocksListen     string            `json:"socksListen"`
+	HTTPListen      string            `json:"httpListen"`
+	Transport       string            `json:"transport,omitempty"` // "xhttp" (default/auto) | "ws"
+	PoolSize        int               `json:"poolSize"`
+	ServerPubHex    string            `json:"serverPubHex"`
+	UserPSKHex      string            `json:"userPskHex"`
+	RotationMinutes int               `json:"rotationMinutes"`
+	Camouflage      camouflage.Config `json:"camouflage"`
+}
+
+type ClientStats struct {
+	ActiveSlots int    `json:"activeSlots"`
+	TargetSlots int    `json:"targetSlots"`
+	Channel     string `json:"channel"`
+	VpnBytes    int64  `json:"vpnBytes"`
+}
+
+type poolSlot struct {
+	sess      *yamux.Session
+	createdAt time.Time
+}
+
+// Client — готовый встраиваемый транспортный клиент протокола VSM v2.
+// Поддерживает стандартный DialContext(ctx, network, addr) для интеграции в любое Go VPN-приложение.
+type Client struct {
+	cfg       ClientConfig
+	serverPub *ecdh.PublicKey
+	psk       [32]byte
+	userID    [8]byte
+	browser   *camouflage.BrowserEngine
+
+	mu         sync.RWMutex
+	slots      []*poolSlot
+	curVisit   *camouflage.SessionContext
+	vpnBytes   atomic.Int64
+	rrCounter     atomic.Uint64
+	scalingUp     atomic.Bool
+	xhttpDisabled atomic.Bool
+	runCtx        context.Context
+	cancel     context.CancelFunc
+	closed     atomic.Bool
+}
+
+func NewClient(cfg ClientConfig) (*Client, error) {
+	pub, err := proto.ParseX25519Pub(cfg.ServerPubHex)
+	if err != nil {
+		return nil, fmt.Errorf("invalid serverPubHex: %w", err)
+	}
+	psk, uid, err := proto.ParseUserPSK(cfg.UserPSKHex)
+	if err != nil {
+		return nil, fmt.Errorf("invalid userPskHex: %w", err)
+	}
+	br, err := camouflage.NewBrowserEngine(cfg.Camouflage)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.PoolSize <= 0 {
+		// Стартуем с 1 стелс-слота, но под многопоточной нагрузкой лениво масштабируемся до 6 слотов
+		cfg.PoolSize = 6
+	}
+	if cfg.RotationMinutes <= 0 {
+		cfg.RotationMinutes = 35
+	}
+	return &Client{
+		cfg:       cfg,
+		serverPub: pub,
+		psk:       psk,
+		userID:    uid,
+		browser:   br,
+	}, nil
+}
+
+func (c *Client) SetRawDialer(fn func(ctx context.Context, network, addr string) (net.Conn, error)) {
+	c.browser.SetRawDialer(fn)
+}
+
+func (c *Client) wrapYamuxClient(aeadConn net.Conn) (*poolSlot, error) {
+	ymCfg := yamux.DefaultConfig()
+	// Отключаем периодический yamux keepalive (устраняет 47-секундный пик в простое — живучесть держит рандомный jitterHeartbeat)
+	ymCfg.EnableKeepAlive = false
+	ymCfg.ConnectionWriteTimeout = 30 * time.Second
+	ymCfg.MaxStreamWindowSize = 16 * 1024 * 1024
+	ymCfg.AcceptBacklog = 1024
+	ymCfg.LogOutput = io.Discard
+
+	ymSess, err := yamux.Client(aeadConn, ymCfg)
+	if err != nil {
+		_ = aeadConn.Close()
+		return nil, err
+	}
+	return &poolSlot{sess: ymSess, createdAt: time.Now()}, nil
+}
+
+func (c *Client) dialOneXHTTPTunnel(ctx context.Context, visit *camouflage.SessionContext) (*poolSlot, error) {
+	pkt, c2sKey, s2cKey, hsKey, reqNonce, err := proto.BuildClientHandshake(c.serverPub, c.psk, c.userID, visit.CurrentServerTimeMs())
+	if err != nil {
+		return nil, err
+	}
+	ephPub := pkt[:proto.EphPubSize]
+
+	pr, pw := io.Pipe()
+	streamCtx, cancelStream := context.WithCancel(c.runCtx)
+	if c.runCtx == nil {
+		streamCtx, cancelStream = context.WithCancel(context.Background())
+	}
+
+	// Пишем handshake в pipe асинхронно, чтобы HTTP/2 POST сразу отправил его в первом DATA-фрейме.
+	hsErrCh := make(chan error, 1)
+	go func() {
+		hsErrCh <- proto.WriteXHTTPHandshakeFrame(pw, pkt)
+	}()
+
+	type dialRes struct {
+		resp *http.Response
+		err  error
+	}
+	resCh := make(chan dialRes, 1)
+	go func() {
+		resp, err := c.browser.DialXHTTP(streamCtx, visit, pr)
+		resCh <- dialRes{resp: resp, err: err}
+	}()
+
+	var resp *http.Response
+	select {
+	case <-ctx.Done():
+		cancelStream()
+		_ = pw.Close()
+		return nil, ctx.Err()
+	case r := <-resCh:
+		if r.err != nil {
+			cancelStream()
+			_ = pw.Close()
+			return nil, r.err
+		}
+		resp = r.resp
+	}
+
+	if hsErr := <-hsErrCh; hsErr != nil {
+		cancelStream()
+		_ = pw.Close()
+		_ = resp.Body.Close()
+		return nil, hsErr
+	}
+
+	// Читаем серверный ACK-фрейм с таймаутом
+	type ackRes struct {
+		data []byte
+		err  error
+	}
+	ackCh := make(chan ackRes, 1)
+	go func() {
+		d, err := proto.ReadXHTTPHandshakeFrame(resp.Body, 4096)
+		ackCh <- ackRes{data: d, err: err}
+	}()
+
+	var ackData []byte
+	select {
+	case <-ctx.Done():
+		cancelStream()
+		_ = pw.Close()
+		_ = resp.Body.Close()
+		return nil, ctx.Err()
+	case <-time.After(15 * time.Second):
+		cancelStream()
+		_ = pw.Close()
+		_ = resp.Body.Close()
+		return nil, errors.New("xhttp handshake ack timeout")
+	case ar := <-ackCh:
+		if ar.err != nil {
+			cancelStream()
+			_ = pw.Close()
+			_ = resp.Body.Close()
+			return nil, fmt.Errorf("xhttp handshake ack failed: %w", ar.err)
+		}
+		ackData = ar.data
+	}
+
+	keys, err := proto.OpenServerAck(ackData, hsKey, c2sKey, s2cKey, ephPub, reqNonce)
+	if err != nil {
+		cancelStream()
+		_ = pw.Close()
+		_ = resp.Body.Close()
+		return nil, err
+	}
+
+	aeadConn := proto.NewAEADStreamConn(
+		resp.Body,
+		pw,
+		nil,
+		func() error {
+			cancelStream()
+			_ = pw.Close()
+			return resp.Body.Close()
+		},
+		c.cfg.Camouflage.BaseURL,
+		true,
+		keys,
+	)
+	return c.wrapYamuxClient(aeadConn)
+}
+
+func (c *Client) dialOneWSTunnel(ctx context.Context, visit *camouflage.SessionContext) (*poolSlot, error) {
+	ws, err := c.browser.DialWSS(ctx, visit)
+	if err != nil {
+		return nil, err
+	}
+
+	pkt, c2sKey, s2cKey, hsKey, reqNonce, err := proto.BuildClientHandshake(c.serverPub, c.psk, c.userID, visit.CurrentServerTimeMs())
+	if err != nil {
+		_ = ws.Close()
+		return nil, err
+	}
+	ephPub := pkt[:proto.EphPubSize]
+
+	_ = ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	if err := ws.WriteMessage(websocket.BinaryMessage, pkt); err != nil {
+		_ = ws.Close()
+		return nil, err
+	}
+	_ = ws.SetWriteDeadline(time.Time{})
+
+	_ = ws.SetReadDeadline(time.Now().Add(15 * time.Second))
+	mt, ackData, err := ws.ReadMessage()
+	_ = ws.SetReadDeadline(time.Time{})
+	if err != nil || mt != websocket.BinaryMessage {
+		_ = ws.Close()
+		return nil, errors.New("handshake failed or unexpected response")
+	}
+
+	keys, err := proto.OpenServerAck(ackData, hsKey, c2sKey, s2cKey, ephPub, reqNonce)
+	if err != nil {
+		_ = ws.Close()
+		return nil, err
+	}
+
+	aeadConn := proto.NewAEADWSConn(ws, true, keys)
+	return c.wrapYamuxClient(aeadConn)
+}
+
+func (c *Client) dialOneTunnel(ctx context.Context, visit *camouflage.SessionContext) (*poolSlot, error) {
+	tr := strings.ToLower(strings.TrimSpace(c.cfg.Transport))
+	if tr == "ws" || tr == "websocket" {
+		return c.dialOneWSTunnel(ctx, visit)
+	}
+	// В авто-режиме ("" / "auto"), если уже известно что сервер без HTTP/2 или XHTTP отклонён,
+	// сразу идём в WSS без лишнего TCP-подключения.
+	if tr != "xhttp" && tr != "h2" && (c.xhttpDisabled.Load() || !c.browser.SupportsH2()) {
+		return c.dialOneWSTunnel(ctx, visit)
+	}
+	slot, err := c.dialOneXHTTPTunnel(ctx, visit)
+	if err == nil {
+		return slot, nil
+	}
+	if tr == "xhttp" || tr == "h2" {
+		return nil, err
+	}
+	c.xhttpDisabled.Store(true)
+	log.Printf("[VSM] XHTTP unavailable (%v), falling back to WSS", err)
+	return c.dialOneWSTunnel(ctx, visit)
+}
+
+func (c *Client) Start(parentCtx context.Context) error {
+	runCtx, cancel := context.WithCancel(parentCtx)
+	c.mu.Lock()
+	c.runCtx = runCtx
+	c.cancel = cancel
+	c.mu.Unlock()
+
+	timeout := time.Duration(c.cfg.Camouflage.HandshakeTimeoutSec) * time.Second
+	if timeout <= 0 {
+		timeout = 45 * time.Second
+	}
+	initCtx, initCancel := context.WithTimeout(runCtx, timeout)
+	defer initCancel()
+
+	log.Printf("[vsm-client] эмулируем заход на сайт (лимит %v)...", timeout)
+	visit, err := c.browser.EmulateVisit(initCtx)
+	if err != nil {
+		cancel()
+		return err
+	}
+	log.Printf("[vsm-client] выбран живой канал #%s (сегментов для кэша: %d)", visit.Channel, len(visit.SegmentURLs))
+
+	c.mu.Lock()
+	c.curVisit = visit
+	c.mu.Unlock()
+
+	// Анти-DPI: на старте открываем ровно 1 WSS-соединение (как обычный браузерный чат),
+	// без подозрительного веера из 4 параллельных WSS за 500 мс.
+	// Остальные слоты до cfg.PoolSize поднимаются лениво по реальной нагрузке (maybeScalePool).
+	slot, err := c.dialOneTunnel(initCtx, visit)
+	if err != nil {
+		cancel()
+		return fmt.Errorf("failed to open initial tunnel: %w", err)
+	}
+
+	c.mu.Lock()
+	c.slots = []*poolSlot{slot}
+	c.mu.Unlock()
+
+	log.Printf("[vsm-client] поднят базовый слот 1/%d на #%s (авто-масштабирование по нагрузке)", c.cfg.PoolSize, visit.Channel)
+
+	go c.maintainPool(runCtx)
+	go c.browser.RunEcoCache(runCtx, c.getVisit, &c.vpnBytes)
+	return nil
+}
+
+func (c *Client) Close() error {
+	if !c.closed.CompareAndSwap(false, true) {
+		return nil
+	}
+	c.mu.Lock()
+	cancel := c.cancel
+	slots := c.slots
+	c.slots = nil
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	for _, s := range slots {
+		_ = s.sess.Close()
+	}
+	return nil
+}
+
+func (c *Client) Stats() ClientStats {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	active := 0
+	for _, s := range c.slots {
+		if !s.sess.IsClosed() {
+			active++
+		}
+	}
+	ch := ""
+	if c.curVisit != nil {
+		ch = c.curVisit.Channel
+	}
+	return ClientStats{
+		ActiveSlots: active,
+		TargetSlots: c.cfg.PoolSize,
+		Channel:     ch,
+		VpnBytes:    c.vpnBytes.Load(),
+	}
+}
+
+func (c *Client) getVisit() *camouflage.SessionContext {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.curVisit
+}
+
+func (c *Client) maintainPool(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+
+	rotAge := time.Duration(c.cfg.RotationMinutes) * time.Minute
+	nextVisitRefresh := time.Now().Add(15 * time.Minute)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+
+		if time.Now().After(nextVisitRefresh) {
+			nextVisitRefresh = time.Now().Add(time.Duration(12+int(time.Now().Unix()%10)) * time.Minute)
+			rCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+			if v, err := c.browser.EmulateVisit(rCtx); err == nil {
+				c.mu.Lock()
+				c.curVisit = v
+				c.mu.Unlock()
+				log.Printf("[vsm-client] фоновый переход на канал #%s", v.Channel)
+			}
+			cancel()
+		}
+
+		c.mu.RLock()
+		current := append([]*poolSlot(nil), c.slots...)
+		visit := c.curVisit
+		c.mu.RUnlock()
+
+		var healthy []*poolSlot
+		needSave := false
+		for _, s := range current {
+			if s.sess.IsClosed() {
+				needSave = true
+				continue
+			}
+			if time.Since(s.createdAt) > rotAge && len(healthy) >= 1 && (s.sess.NumStreams() == 0 || time.Since(s.createdAt) > rotAge*2) {
+				_ = s.sess.Close()
+				needSave = true
+				continue
+			}
+			healthy = append(healthy, s)
+		}
+
+		// В простое поддерживаем минимум 1 живой слот (без веера из 4 WSS), а дополнительные слоты
+		// поднимаются лениво через maybeScalePool при реальной многопоточной нагрузке.
+		var newlyDialed []*poolSlot
+		if len(healthy) < 1 && visit != nil && !c.closed.Load() {
+			dCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			slot, err := c.dialOneTunnel(dCtx, visit)
+			cancel()
+			if err == nil {
+				healthy = append(healthy, slot)
+				newlyDialed = append(newlyDialed, slot)
+				needSave = true
+			}
+		}
+
+		if needSave {
+			c.mu.Lock()
+			if !c.closed.Load() {
+				c.slots = healthy
+				c.mu.Unlock()
+			} else {
+				c.mu.Unlock()
+				for _, s := range newlyDialed {
+					_ = s.sess.Close()
+				}
+			}
+		}
+	}
+}
+
+type countingConn struct {
+	net.Conn
+	counter *atomic.Int64
+}
+
+func (c *countingConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.counter.Add(int64(n))
+	}
+	return n, err
+}
+
+func (c *countingConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if n > 0 {
+		c.counter.Add(int64(n))
+	}
+	return n, err
+}
+
+// maybeScalePool лениво добавляет 1 новый WSS-слот при росте многопоточной нагрузки,
+// растягивая открытие по времени (без подозрительного веера соединений на старте).
+func (c *Client) maybeScalePool(activeSlotCount int, minLoad int) {
+	if c.closed.Load() || activeSlotCount >= c.cfg.PoolSize || minLoad < 2 {
+		return
+	}
+	if !c.scalingUp.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer c.scalingUp.Store(false)
+		c.mu.RLock()
+		visit := c.curVisit
+		ctx := c.runCtx
+		c.mu.RUnlock()
+		if visit == nil || ctx == nil || ctx.Err() != nil {
+			return
+		}
+		// Естественный разброс перед открытием доп. слота под нагрузкой (без резкого веера WSS)
+		camouflage.SleepJitter(ctx, 250, 900)
+		if ctx.Err() != nil {
+			return
+		}
+		dCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		slot, err := c.dialOneTunnel(dCtx, visit)
+		cancel()
+		if err != nil {
+			return
+		}
+		c.mu.Lock()
+		if !c.closed.Load() && len(c.slots) < c.cfg.PoolSize {
+			c.slots = append(c.slots, slot)
+			c.mu.Unlock()
+		} else {
+			c.mu.Unlock()
+			_ = slot.sess.Close()
+		}
+	}()
+}
+
+// OpenTargetStream открывает TCP или UDP поток через наименее нагруженный слот пула.
+func (c *Client) OpenTargetStream(cmd byte, host string, port uint16) (net.Conn, error) {
+	if c.closed.Load() {
+		return nil, net.ErrClosed
+	}
+	c.mu.RLock()
+	slots := c.slots
+	c.mu.RUnlock()
+
+	if len(slots) == 0 {
+		return nil, errors.New("no active tunnel slots")
+	}
+
+	startIdx := int(c.rrCounter.Add(1) % uint64(len(slots)))
+	// Сортируем кандидатов: пробуем наименее нагруженный живой слот, при сбое OpenStream
+	// автоматически переключаемся на следующий живой слот (failover без обрыва запроса).
+	tried := make([]bool, len(slots))
+	var lastErr error
+	for attempt := 0; attempt < len(slots); attempt++ {
+		bestIdx := -1
+		bestLoad := 1 << 30
+		for i := 0; i < len(slots); i++ {
+			idx := (startIdx + i) % len(slots)
+			if tried[idx] {
+				continue
+			}
+			s := slots[idx]
+			if s.sess.IsClosed() {
+				tried[idx] = true
+				continue
+			}
+			streams := s.sess.NumStreams()
+			if streams < bestLoad {
+				bestLoad = streams
+				bestIdx = idx
+			}
+		}
+		if bestIdx < 0 {
+			break
+		}
+		if attempt == 0 && len(slots) < c.cfg.PoolSize && bestLoad >= 2 {
+			c.maybeScalePool(len(slots), bestLoad)
+		}
+		tried[bestIdx] = true
+		stream, err := slots[bestIdx].sess.OpenStream()
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if err := proto.WriteStreamHeader(stream, cmd, host, port); err != nil {
+			_ = stream.Close()
+			lastErr = err
+			continue
+		}
+		return &countingConn{Conn: stream, counter: &c.vpnBytes}, nil
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, errors.New("all tunnel slots closed")
+}
+
+// DialContext — стандартный интерфейс net.Dialer для прямого встраивания в сторонние VPN-клиенты.
+func (c *Client) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	host, portStr, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	portNum, err := strconv.Atoi(portStr)
+	if err != nil || portNum <= 0 || portNum > 65535 {
+		return nil, fmt.Errorf("invalid port: %s", portStr)
+	}
+	var cmd byte = proto.CmdTCP
+	if network == "udp" || network == "udp4" || network == "udp6" {
+		cmd = proto.CmdUDP
+	}
+	return c.OpenTargetStream(cmd, host, uint16(portNum))
+}

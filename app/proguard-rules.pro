@@ -1,0 +1,4 @@
+-keep class shermecore.** { *; }
+-keep class go.** { *; }
+-dontwarn shermecore.**
+-dontwarn go.**

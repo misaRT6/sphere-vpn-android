@@ -1,0 +1,16 @@
+# Build outputs & large binaries (built automatically by GitHub Actions)
+*.apk
+*.aab
+*.aar
+.gradle/
+.gradle-bin/
+build/
+app/build/
+app/libs/*.aar
+app/libs/*.jar
+local.properties
+.idea/
+*.iml
+*.log
+.DS_Store
+Thumbs.db

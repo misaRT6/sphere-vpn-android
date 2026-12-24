@@ -39,7 +39,7 @@ func TestHandshakeAndAntiReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srvKeys, ack, err := VerifyClientHandshake(pkt, srvPriv, reg, replay)
+	srvKeys, ack, err := VerifyClientHandshake(pkt, srvPriv, nil, reg, replay)
 	if err != nil {
 		t.Fatalf("expected valid handshake, got %v", err)
 	}
@@ -47,20 +47,20 @@ func TestHandshakeAndAntiReplay(t *testing.T) {
 		t.Fatalf("unexpected user: %s", srvKeys.UserName)
 	}
 
-	cliKeys, err := OpenServerAck(ack, hsKey, c2s, s2c, pkt[:EphPubSize], nonce)
+	cliKeys, err := OpenServerAck(ack, hsKey, c2s, s2c, pkt[:EphPubSize], nonce, false)
 	if err != nil || cliKeys.C2S == nil || cliKeys.S2C == nil {
 		t.Fatalf("expected valid server ack, got %v", err)
 	}
 
-	// РџРѕРІС‚РѕСЂРЅС‹Р№ РїР°РєРµС‚ РґРѕР»Р¶РµРЅ РѕС‚Р±РёРІР°С‚СЊСЃСЏ anti-replay Р·Р°С‰РёС‚РѕР№
-	if _, _, err := VerifyClientHandshake(pkt, srvPriv, reg, replay); err != ErrReplay {
+	// Повторный пакет должен отбиваться anti-replay защитой
+	if _, _, err := VerifyClientHandshake(pkt, srvPriv, nil, reg, replay); err != ErrReplay {
 		t.Fatalf("expected ErrReplay, got %v", err)
 	}
 
-	// Р‘РёС‚С‹Р№/С‡СѓР¶РѕР№ РїР°РєРµС‚ РґРѕР»Р¶РµРЅ РѕС‚Р±РёРІР°С‚СЊСЃСЏ
+	// Битый/чужой пакет должен отбиваться
 	bad := append([]byte(nil), pkt...)
 	bad[10] ^= 0xff
-	if _, _, err := VerifyClientHandshake(bad, srvPriv, reg, replay); err == nil {
+	if _, _, err := VerifyClientHandshake(bad, srvPriv, nil, reg, replay); err == nil {
 		t.Fatal("expected tampered packet to fail")
 	}
 }

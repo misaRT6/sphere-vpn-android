@@ -119,13 +119,26 @@ func BuildVsmClientConfig(node *ServerNode, s AppSettings) (rutwisvpn.ClientConf
 		}
 	}
 
+	var fallbackCDNs []string
+	if node.VsmFallbackCDNs != "" {
+		for _, u := range strings.Split(node.VsmFallbackCDNs, ",") {
+			u = strings.TrimSpace(u)
+			if u != "" {
+				fallbackCDNs = append(fallbackCDNs, u)
+			}
+		}
+	}
+
 	return rutwisvpn.ClientConfig{
+		Transport:       strings.TrimSpace(node.VsmTransport),
+		XHTTPMode:       strings.TrimSpace(node.VsmXHTTPMode),
 		PoolSize:        poolSize,
 		ServerPubHex:    serverPub,
 		UserPSKHex:      userPSK,
 		RotationMinutes: rotMin,
 		Camouflage: camouflage.Config{
 			BaseURL:             strings.TrimRight(baseURL, "/"),
+			FallbackBaseURLs:    fallbackCDNs,
 			EdgeIP:              edgeIP,
 			DoHServer:           firstNonEmpty(node.VsmDoH, "https://1.1.1.1/dns-query"),
 			HandshakeTimeoutSec: 45,

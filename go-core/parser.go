@@ -78,6 +78,9 @@ type ServerNode struct {
 	VsmTLSFrag        *bool   `json:"vsmTlsFrag,omitempty"`
 	VsmEcoCache       *bool         `json:"vsmEcoCache,omitempty"`
 	VsmFallbackChans  string        `json:"vsmFallbackChannels,omitempty"`
+	VsmTransport      string        `json:"vsmTransport,omitempty"`
+	VsmXHTTPMode      string        `json:"vsmXhttpMode,omitempty"`
+	VsmFallbackCDNs   string        `json:"vsmFallbackCdns,omitempty"`
 	// Мульти-серверные JSON-конфиги (sing-box urltest / Xray leastPing balancer)
 	RawJSON           string        `json:"rawJson,omitempty"`
 	JSONEngine        string        `json:"jsonEngine,omitempty"`
@@ -1047,6 +1050,9 @@ func parseVsmURI(uri string, subID string) (*ServerNode, error) {
 		VsmTLSFrag:       tlsFragPtr,
 		VsmEcoCache:      ecoPtr,
 		VsmFallbackChans: firstNonEmpty(q.Get("channels"), q.Get("fallbackChannels")),
+		VsmTransport:     firstNonEmpty(q.Get("transport"), q.Get("tr")),
+		VsmXHTTPMode:     firstNonEmpty(q.Get("xhttpMode"), q.Get("xhttp_mode"), q.Get("mode")),
+		VsmFallbackCDNs:  firstNonEmpty(q.Get("cdn"), q.Get("fallbackBaseUrls")),
 	}
 	return node, nil
 }
@@ -1054,12 +1060,15 @@ func parseVsmURI(uri string, subID string) (*ServerNode, error) {
 func parseVsmClientJSON(input string, subID string) (*ServerNode, error) {
 	var raw struct {
 		Name            string `json:"name"`
+		Transport       string `json:"transport"`
+		XHTTPMode       string `json:"xhttpMode"`
 		PoolSize        int    `json:"poolSize"`
 		ServerPubHex    string `json:"serverPubHex"`
 		UserPSKHex      string `json:"userPskHex"`
 		RotationMinutes int    `json:"rotationMinutes"`
 		Camouflage      struct {
 			BaseURL            string   `json:"baseUrl"`
+			FallbackBaseURLs   []string `json:"fallbackBaseUrls"`
 			EdgeIP             string   `json:"edgeIp"`
 			DoHServer          string   `json:"dohServer"`
 			InsecureSkipVerify bool     `json:"insecureSkipVerify"`
@@ -1140,6 +1149,9 @@ func parseVsmClientJSON(input string, subID string) (*ServerNode, error) {
 		VsmTLSFrag:       &frag,
 		VsmEcoCache:      &eco,
 		VsmFallbackChans: strings.Join(raw.Camouflage.FallbackChannels, ","),
+		VsmTransport:     strings.TrimSpace(raw.Transport),
+		VsmXHTTPMode:     strings.TrimSpace(raw.XHTTPMode),
+		VsmFallbackCDNs:  strings.Join(raw.Camouflage.FallbackBaseURLs, ","),
 	}
 	node.RawURI = NodeToURI(node)
 	return node, nil
@@ -1483,6 +1495,15 @@ func NodeToURI(s *ServerNode) string {
 		}
 		if s.VsmFallbackChans != "" {
 			v.Set("channels", s.VsmFallbackChans)
+		}
+		if s.VsmTransport != "" {
+			v.Set("transport", s.VsmTransport)
+		}
+		if s.VsmXHTTPMode != "" {
+			v.Set("xhttpMode", s.VsmXHTTPMode)
+		}
+		if s.VsmFallbackCDNs != "" {
+			v.Set("cdn", s.VsmFallbackCDNs)
 		}
 		userPSK := firstNonEmpty(s.Password, s.UUID, s.PreSharedKey)
 		qs := ""

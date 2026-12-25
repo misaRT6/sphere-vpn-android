@@ -1257,6 +1257,7 @@ function renderServerTable() {
       <td><span class="tag-proto">${escapeHtml(protoLabel)}</span></td>
       <td>${pingHtml}</td>
       <td style="text-align:right;white-space:nowrap;">
+        <button class="btn btn-sm" data-action="cdn" data-id="${srv.id}" title="Тест CDN: замер и выбор самого быстрого">CDN</button>
         <button class="btn btn-sm" data-action="qr" data-id="${srv.id}" title="Показать QR-код для телефона">QR</button>
         <button class="btn btn-sm ${isConnected ? "btn-danger" : "btn-accent"}" data-action="toggle" data-id="${srv.id}">
           ${isConnected ? "stop" : "connect"}
@@ -1295,6 +1296,8 @@ document.getElementById("serverTableBody")?.addEventListener("click", async e =>
     openManualGeoModal(id);
   } else if (action === "qr") {
     openQrModal(id);
+  } else if (action === "cdn") {
+    await runCdnBenchmark(id);
   }
 });
 
@@ -1951,14 +1954,133 @@ document.getElementById("btnConfirmSavePreset")?.addEventListener("click", async
   }
 });
 
+// --- Тест CDN + Smart Failover (UI) ---
+async function runCdnBenchmark(serverId) {
+  if (!window.go?.main?.App?.BenchmarkVsmCDNs) return;
+  showToast("[...] Тест CDN: замер серверов...");
+  try {
+    const results = await window.go.main.App.BenchmarkVsmCDNs(serverId);
+    const live = (results || []).filter(r => r.ok);
+    if (live.length > 0) {
+      const fastest = live[0];
+      try {
+        await window.go.main.App.ApplyFastestCDN(serverId);
+        showToast(`[✓] Быстрый CDN: ${fastest.url} (${fastest.rttMs} мс) — применён`);
+      } catch (e) {
+        showToast(`[i] Быстрый CDN: ${fastest.url} (${fastest.rttMs} мс)`, false);
+      }
+    } else {
+      showToast("[!] Ни один CDN не отвечает", true);
+    }
+    (results || []).forEach(r => {
+      appendLogLine(`[CDN] ${r.url} — ${r.ok ? r.rttMs + " мс (HTTP " + r.status + ")" : "недоступен" + (r.status ? " (HTTP " + r.status + ")" : "")}`);
+    });
+  } catch (err) {
+    showToast("[!] Ошибка теста CDN (см. ЛОГ)", true);
+    appendLogLine(`[ERROR] Тест CDN: ${err}`, true);
+  }
+}
+
+async function updateFailoverStatusUI() {
+  const el = document.getElementById("failoverStatus");
+  if (!el || !window.go?.main?.App?.GetFailoverStatus) return;
+  try {
+    const st = await window.go.main.App.GetFailoverStatus();
+    if (!st) return;
+    if (st.lastFailover) {
+      el.textContent = `failover: ${st.lastSwitchAt || ""} → ${st.lastFailover}`;
+      el.classList.remove("hidden");
+    } else if (st.enabled) {
+      el.textContent = "failover: активен (мониторинг)";
+      el.classList.remove("hidden");
+    } else {
+      el.classList.add("hidden");
+    }
+  } catch (e) {}
+}
+
+// --- Диагностика 1 кликом (UI) ---
+document.getElementById("btnRunDiagnostics")?.addEventListener("click", async () => {
+  if (!window.go?.main?.App?.RunDiagnostics) return;
+  const out = document.getElementById("diagnosticsOutput");
+  const copyBtn = document.getElementById("btnCopyDiagnostics");
+  showToast("[...] Сбор diagnostics...");
+  try {
+    const res = await window.go.main.App.RunDiagnostics();
+    if (out) {
+      out.textContent = res.text || "";
+      out.classList.remove("hidden");
+    }
+    copyBtn?.classList.remove("hidden");
+    showToast("[✓] Диагностика готова");
+  } catch (err) {
+    showToast("[!] Ошибка диагностики", true);
+  }
+});
+
+document.getElementById("btnCopyDiagnostics")?.addEventListener("click", async () => {
+  const text = document.getElementById("diagnosticsOutput")?.textContent || "";
+  if (!text) return;
+  await navigator.clipboard.writeText(text);
+  showToast("[✓] Отчёт диагностики скопирован");
+});
+
+// --- Kill Switch / Always-On: переход в системные настройки VPN ---
+document.getElementById("btnOpenVpnSettings")?.addEventListener("click", async () => {
+  if (window.go?.main?.App?.OpenVpnSettings) {
+    try {
+      await window.go.main.App.OpenVpnSettings();
+    } catch (e) {
+      showToast("[!] Не удалось открыть настройки VPN", true);
+    }
+  }
+});
+
+// --- Смена иконки приложения (маскировка) ---
+document.querySelectorAll("[data-app-icon]")?.forEach(btn => {
+  btn.addEventListener("click", async () => {
+    const mode = btn.getAttribute("data-app-icon");
+    if (window.ShermeNative?.setAppIcon) {
+      window.ShermeNative.setAppIcon(mode);
+      showToast(`[✓] Иконка изменена (применится через несколько секунд)`);
+    } else {
+      showToast("[!] Смена иконки доступна только в Android-приложении", true);
+    }
+  });
+});
+
 // --- Раздача прокси в локальную сеть (Allow LAN) ---
 async function updateLanShareUI(enabled) {
   const infoEl = document.getElementById("lanShareInfo");
   const textEl = document.getElementById("lanShareAddressText");
+  const warnEl = document.getElementById("lanShareWarning");
   if (!infoEl) return;
   if (enabled) {
     infoEl.classList.remove("hidden");
-    if (window.go?.main?.App?.GetLANAddresses) {
+    if (window.go?.main?.App?.GetLanShareInfo) {
+      try {
+        const info = await window.go.main.App.GetLanShareInfo();
+        if (info && textEl) {
+          textEl.textContent = info.addresses && info.addresses.length > 0
+            ? info.addresses[0]
+            : `Wi-Fi не подключен (порт ${info.port})`;
+        }
+        if (warnEl && info?.warning) {
+          warnEl.textContent = "⚠ " + info.warning;
+          warnEl.classList.remove("hidden");
+        }
+      } catch (e) {
+        // Fallback на старый API GetLANAddresses
+        if (window.go?.main?.App?.GetLANAddresses) {
+          try {
+            const ips = await window.go.main.App.GetLANAddresses();
+            if (ips && ips.length > 0 && textEl) {
+              textEl.textContent = `http://${ips[0]}`;
+            }
+          } catch (e2) {}
+        }
+      }
+    } else if (window.go?.main?.App?.GetLANAddresses) {
       try {
         const ips = await window.go.main.App.GetLANAddresses();
         if (ips && ips.length > 0 && textEl) {
@@ -2065,6 +2187,14 @@ async function initApp() {
       showToast("[+] Импортировано по ссылке из браузера!");
     });
 
+    window.runtime.EventsOn("vpn:failover", st => {
+      if (!st) return;
+      if (st.lastFailover) {
+        appendLogLine(`[FAILOVER] Переключение на ${st.lastFailover} (${st.lastReason || "сбой узла"})`);
+      }
+      updateFailoverStatusUI();
+    });
+
     window.runtime.EventsOn("vpn:update_available", result => {
       showUpdateModal(result);
     });
@@ -2108,6 +2238,7 @@ async function initApp() {
   updateTopbarStatus();
   rebuildGlobeMarkers();
   renderServerTable();
+  updateFailoverStatusUI();
   await refreshCoreVersionsUI();
 }
 

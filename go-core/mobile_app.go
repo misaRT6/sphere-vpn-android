@@ -80,6 +80,12 @@ type MobileApp struct {
 	checkingExit bool
 	geoDB        *geoip2.Reader
 	events       EventBridge
+	// Smart Failover: фоновый монитор живости активного узла.
+	platform         MobilePlatform
+	failoverRunning  bool
+	failFails        int
+	failoverRejected []string
+	failoverState    *FailoverState
 }
 
 var globalApp = &MobileApp{}
@@ -142,6 +148,7 @@ func (m *MobileApp) init(baseDir, nativeLibDir string, ev EventBridge) {
 		m.initGeoDB()
 		go m.detectSourceGeo()
 		go m.subAutoUpdateLoop()
+		m.startFailoverMonitor()
 	}
 }
 
@@ -949,6 +956,36 @@ func CallAPI(method string, argsJSON string) (string, error) {
 		addrs := globalApp.getLANAddressesLocked()
 		globalApp.mu.Unlock()
 		return marshalOut(addrs)
+
+	case "GetLanShareInfo":
+		return marshalOut(GetLanShareInfo())
+
+	case "BenchmarkVsmCDNs":
+		res, err := BenchmarkVsmCDNs(argStr(0))
+		if err != nil {
+			return "", err
+		}
+		return marshalOut(res)
+
+	case "ApplyFastestCDN":
+		res, err := ApplyFastestCDN(argStr(0))
+		if err != nil {
+			return "", err
+		}
+		return marshalOut(res)
+
+	case "GetFailoverStatus":
+		return marshalOut(GetFailoverStatus())
+
+	case "RunDiagnostics":
+		repJSON, err := RunDiagnostics()
+		if err != nil {
+			return "", err
+		}
+		return marshalOut(map[string]interface{}{
+			"report": repJSON,
+			"text":   FormatDiagnosticReportText(repJSON),
+		})
 
 	case "ExportBackup":
 		globalApp.mu.Lock()

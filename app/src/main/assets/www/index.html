@@ -56,6 +56,8 @@
         <span class="hop-label">EXIT:</span>
         <span class="hop-val ping-ok" id="hopExitText">--</span>
       </div>
+
+      <span class="hop-val ping-warn hidden" id="failoverStatus" style="font-size:10px;"></span>
     </div>
   </div>
 
@@ -301,6 +303,47 @@
               <span>WebRTC Leak Shield (блокировка STUN портов 3478/5349)</span>
             </label>
           </div>
+
+          <div class="line-sep"></div>
+
+          <div class="field-block">
+            <div class="row-between action-wrap">
+              <label class="field-label">Kill Switch / Always-On (системный)</label>
+              <button class="btn btn-sm" id="btnOpenVpnSettings">Настройки VPN</button>
+            </div>
+            <div class="muted" style="font-size:10px; margin-top:4px;">
+              В системных настройках включите «Always-on VPN» и «Block connections without VPN» — пакеты не утекут мимо туннеля при переподключении и failover.
+            </div>
+          </div>
+
+          <div class="line-sep"></div>
+
+          <div class="field-block">
+            <div class="row-between action-wrap">
+              <label class="field-label">Диагностика соединения</label>
+              <button class="btn btn-sm btn-fast" id="btnRunDiagnostics">Запустить</button>
+            </div>
+            <pre id="diagnosticsOutput" class="hidden" style="background:#0d1117; color:#8b949e; font-size:10px; padding:10px; border-radius:4px; max-height:220px; overflow:auto; white-space:pre-wrap; font-family:monospace;"></pre>
+            <div class="row-end" style="margin-top:6px;">
+              <button class="btn btn-sm hidden" id="btnCopyDiagnostics">Скопировать отчёт</button>
+            </div>
+          </div>
+
+          <div class="line-sep"></div>
+
+          <div class="field-block">
+            <div class="row-between action-wrap">
+              <label class="field-label">Иконка приложения (маскировка)</label>
+              <div class="btn-group">
+                <button class="btn btn-sm" data-app-icon="shirme">Sherme VPN</button>
+                <button class="btn btn-sm" data-app-icon="calculator">Калькулятор</button>
+                <button class="btn btn-sm" data-app-icon="notes">Заметки</button>
+              </div>
+            </div>
+            <div class="muted" style="font-size:10px; margin-top:4px;">
+              Смена иконки и имени на лаунчере. Применяется после перерисовки лаунчера (несколько секунд).
+            </div>
+          </div>
         </div>
 
         <!-- Вкладка Б: Маршрутизация приложений и доменов + Пресеты -->
@@ -410,6 +453,7 @@
                 <div id="lanShareAddressText" style="font-family:monospace; margin-top:2px;">--</div>
               </div>
               <button class="btn btn-sm" id="btnCopyLanAddress">Копировать</button>
+              <div id="lanShareWarning" class="hidden muted" style="font-size:10px; margin-top:6px; color:#eab308;"></div>
             </div>
           </div>
 

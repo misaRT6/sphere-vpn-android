@@ -80,6 +80,7 @@ func InitMobileApp(baseDir string, nativeLibDir string, events EventBridge) erro
 // StartActiveNode запускает выбранный по ID узел через ShermeVpnService (sing-box libbox + VSM (Video Segment Masking) SDK + libxray.so XHTTP).
 func StartActiveNode(nodeID string, nativeLibDir string, platform MobilePlatform) (string, error) {
 	globalApp.mu.Lock()
+	globalApp.platform = platform
 	var target *ServerNode
 	if nodeID == "" || nodeID == "auto_best" {
 		best := 999999

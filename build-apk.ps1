@@ -67,6 +67,7 @@ if (-not $SkipGoCore) {
     Write-Host "[*] Сборка $OutAar ($Targets)..." -ForegroundColor Yellow
     Push-Location $GoCoreDir
     try {
+        $env:JAVA_TOOL_OPTIONS = "-Dfile.encoding=UTF-8"
         gomobile bind -v -androidapi 26 -target="$Targets" `
             -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,badlinkname" `
             -ldflags="-checklinkname=0 -s -w" `

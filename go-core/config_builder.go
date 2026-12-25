@@ -10,10 +10,10 @@ import (
 )
 
 type AppSettings struct {
-	Mode              string `json:"mode"`              // "tun" | "proxy"
-	TunStack          string `json:"tunStack"`          // "gvisor" | "system" | "mixed"
-	RouteMode         string `json:"routeMode"`         // "all" | "ru_bypass" | "custom"
-	RemoteDNS         string `json:"remoteDns"`         // "1.1.1.1" | "8.8.8.8" | "9.9.9.9" | "94.140.14.14" | "custom"
+	Mode              string `json:"mode"`      // "tun" | "proxy"
+	TunStack          string `json:"tunStack"`  // "gvisor" | "system" | "mixed"
+	RouteMode         string `json:"routeMode"` // "all" | "ru_bypass" | "custom"
+	RemoteDNS         string `json:"remoteDns"` // "1.1.1.1" | "8.8.8.8" | "9.9.9.9" | "94.140.14.14" | "custom"
 	CustomDNS         string `json:"customDns"`
 	KillSwitch        bool   `json:"killSwitch"`
 	DnsLeakProtection bool   `json:"dnsLeakProtection"`
@@ -36,6 +36,10 @@ type AppSettings struct {
 	DirectProcesses   string `json:"directProcesses"`
 	MixedPort         int    `json:"mixedPort"`
 	BinaryPath        string `json:"binaryPath"`
+	// Wi-Fi авто-подключение: доверенные SSID (JSON-массив строк) и
+	// поведение в сетях, где SSID недоступен (Android 10+ Location-ограничение).
+	TrustedWifiSSIDs         []string `json:"trustedWifiSSIDs,omitempty"`
+	AutoConnectUntrustedWifi bool     `json:"autoConnectUntrustedWifi"`
 }
 
 func splitList(raw string) []string {
@@ -108,6 +112,17 @@ func buildAndroidSingBoxConfigFull(node *ServerNode, s AppSettings, bridgeSocksP
 			"listen":      listenIP,
 			"listen_port": s.MixedPort,
 		},
+	}
+
+	// LAN Sharing: отдельный inbound на 0.0.0.0:10808 для раздачи VPN
+	// устройствам в Wi-Fi-сети (в дополнение к внутреннему mixed на 127.0.0.1).
+	if s.AllowLAN {
+		inbounds = append(inbounds, map[string]interface{}{
+			"type":        "mixed",
+			"tag":         "lan-share-in",
+			"listen":      "0.0.0.0",
+			"listen_port": LanSharePort,
+		})
 	}
 
 	if s.Mode != "proxy" {

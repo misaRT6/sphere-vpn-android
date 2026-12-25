@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Пресет «Калькулятор»: нейтральный серый фон + дисплей и клавиши. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#1C1C1E" android:pathData="M0,0h108v108h-108z" />
+    <!-- Корпус калькулятора -->
+    <path android:fillColor="#2C2C2E" android:pathData="M34,24 h40 a6,6 0 0 1 6,6 v48 a6,6 0 0 1 -6,6 h-40 a6,6 0 0 1 -6,-6 v-48 a6,6 0 0 1 6,-6 z" />
+    <!-- Дисплей -->
+    <path android:fillColor="#0A0A0A" android:pathData="M33,29 h42 v14 h-42 z" />
+    <path android:fillColor="#30D158" android:pathData="M69,33 h3 v6 h-3 z" />
+    <!-- Клавиши 4x3 -->
+    <path android:fillColor="#48484A" android:pathData="M33,47 h8 v6 h-8 z M45,47 h8 v6 h-8 z M57,47 h8 v6 h-8 z M69,47 h6 v6 h-6 z" />
+    <path android:fillColor="#48484A" android:pathData="M33,57 h8 v6 h-8 z M45,57 h8 v6 h-8 z M57,57 h8 v6 h-8 z M69,57 h6 v6 h-6 z" />
+    <path android:fillColor="#48484A" android:pathData="M33,67 h8 v6 h-8 z M45,67 h8 v6 h-8 z M57,67 h8 v6 h-8 z" />
+    <path android:fillColor="#FF9F0A" android:pathData="M69,67 h6 v6 h-6 z" />
+</vector>

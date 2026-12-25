@@ -12,6 +12,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -27,6 +28,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.webkit.WebViewAssetLoader
 import com.sherme.vpn.vpn.ShermeVpnService
+import com.sherme.vpn.vpn.WifiMonitor
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +81,24 @@ class MainActivity : ComponentActivity(), EventBridge {
         }
 
         updateChecker = UpdateChecker(this) { ev, payload -> onEvent(ev, payload) }
+
+        // Авто-подключение на доверенных Wi-Fi SSID (после готовности Go-ядра).
+        scope.launch {
+            coreReady.await()
+            runCatching {
+                WifiMonitor.maybeAutoConnect(this@MainActivity) { nodeId ->
+                    // Тот же путь, что кнопка ⚡ Авто: через VpnService с системным диалогом.
+                    runOnUiThread {
+                        val prep = VpnService.prepare(this@MainActivity)
+                        if (prep == null) {
+                            launchVpnService(-1, nodeId)
+                        }
+                        // Если нужно согласие — не подключаем автоматически в фоне:
+                        // системный диалог требует видимой активности.
+                    }
+                }
+            }
+        }
 
         // Распаковка встроенной офлайн-базы GeoLite2-City.mmdb при первом запуске и инициализация Go-ядра
         scope.launch {
@@ -284,6 +304,16 @@ class MainActivity : ComponentActivity(), EventBridge {
                         }
                     }
                 }
+                "OpenVpnSettings" -> {
+                    // Кнопка Kill Switch / Always-On: переход в системные настройки VPN,
+                    // где пользователь включает Always-On VPN и Block connections without VPN.
+                    runCatching {
+                        startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+                        resolveJs(callId, true, "\"ok\"")
+                    }.onFailure {
+                        resolveJs(callId, false, it.message ?: it.toString())
+                    }
+                }
                 "CheckForCoreUpdates" -> {
                     scope.launch {
                         try {
@@ -350,6 +380,58 @@ class MainActivity : ComponentActivity(), EventBridge {
         fun openExternalUrl(url: String) {
             runCatching {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            }
+        }
+
+        /**
+         * Смена иконки лаунчера через activity-alias.
+         * mode: "shirme" | "calculator" | "notes".
+         *
+         * Порядок критичен: СНАЧАЛА включаем целевой алиас, только ПОТОМ отключаем
+         * текущий — иначе между двумя вызовами приложение исчезнет с лаунчера
+         * (все MAIN/LAUNCHER-компоненты disabled).
+         */
+        @JavascriptInterface
+        fun setAppIcon(mode: String) {
+            val targetAlias = when (mode.lowercase().trim()) {
+                "calculator" -> "com.sherme.vpn.LauncherCalculator"
+                "notes" -> "com.sherme.vpn.LauncherNotes"
+                "shirme", "default", "vpn" -> "com.sherme.vpn.LauncherSherme"
+                else -> {
+                    resolveJs(-1, false, "неизвестный пресет иконки: $mode")
+                    return
+                }
+            }
+            runOnUiThread {
+                runCatching {
+                    val pm = packageManager
+                    val componentName = { name: String ->
+                        android.content.ComponentName(this@MainActivity, name)
+                    }
+                    val allAliases = listOf(
+                        "com.sherme.vpn.LauncherSherme",
+                        "com.sherme.vpn.LauncherCalculator",
+                        "com.sherme.vpn.LauncherNotes"
+                    )
+                    // 1. Включаем целевой алиас (лаунчер остаётся рабочим).
+                    pm.setComponentEnabledSetting(
+                        componentName(targetAlias),
+                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                        PackageManager.DONT_KILL_APP
+                    )
+                    // 2. Отключаем все остальные алиасы (текущая иконка исчезает,
+                    //    целевая уже активна — лаунчер не пустует).
+                    allAliases.filter { it != targetAlias }.forEach { alias ->
+                        pm.setComponentEnabledSetting(
+                            componentName(alias),
+                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                            PackageManager.DONT_KILL_APP
+                        )
+                    }
+                    resolveJs(-1, true, "\"ok\"")
+                }.onFailure {
+                    resolveJs(-1, false, it.message ?: it.toString())
+                }
             }
         }
     }

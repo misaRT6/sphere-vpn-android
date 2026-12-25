@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Пресет «Заметки»: жёлтый стикер с линиями текста. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#1C1C1E" android:pathData="M0,0h108v108h-108z" />
+    <!-- Лист заметки с загнутым уголком -->
+    <path android:fillColor="#FFD60A" android:pathData="M32,26 h38 l10,10 v46 h-48 z" />
+    <path android:fillColor="#E0B800" android:pathData="M70,26 l10,10 h-10 z" />
+    <!-- Линии текста -->
+    <path android:strokeColor="#5B4A00" android:strokeWidth="3" android:strokeLineCap="round" android:pathData="M38,44 h26 M38,52 h32 M38,60 h32 M38,68 h20" />
+</vector>

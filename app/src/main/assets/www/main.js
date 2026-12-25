@@ -650,6 +650,18 @@ function formatProtocolBadge(srv) {
   return `${capProto}-${net}-${sec}`;
 }
 
+// Компактные бейджи VSM v3/v4 в списке серверов. Показываем только когда
+// соответствующее поле реально задано в конфигурации узла.
+function formatVsmBadges(srv) {
+  const badges = [];
+  if (srv.vsmPqPublicKey) badges.push({ label: "PQ-768", title: "PQ-гибридный handshake X25519+ML-KEM-768" });
+  if (srv.vsmXhttpMode === "packet-up") badges.push({ label: "packet-up", title: "XHTTP packet-up" });
+  if (srv.vsmFallbackCdns) badges.push({ label: "Multi-CDN", title: "Резервные CDN: " + srv.vsmFallbackCdns });
+  if (srv.vsmShaperProfile) badges.push({ label: "Shaper·" + srv.vsmShaperProfile, title: "ML-DPI shaper: " + srv.vsmShaperProfile });
+  if (srv.vsmCamouflagePresetFile) badges.push({ label: "Preset", title: "Пресет камуфляжа: " + srv.vsmCamouflagePresetFile });
+  return badges.map(b => `<span class="vsm-badge" title="${escapeHtml(b.title)}">${escapeHtml(b.label)}</span>`).join("");
+}
+
 function formatBytesSpeed(bytesPerSec) {
   if (!bytesPerSec || bytesPerSec < 1024) return `${bytesPerSec || 0} B/s`;
   const kb = bytesPerSec / 1024;
@@ -1240,7 +1252,7 @@ function renderServerTable() {
         <button class="btn-inline" data-action="geofix" data-id="${srv.id}" title="Изменить город/координаты вручную" style="margin-left:4px;">✎</button>
       </td>
       <td>
-        ${escapeHtml(srv.name)}
+        ${escapeHtml(srv.name)}${formatVsmBadges(srv)}
       </td>
       <td><span class="tag-proto">${escapeHtml(protoLabel)}</span></td>
       <td>${pingHtml}</td>

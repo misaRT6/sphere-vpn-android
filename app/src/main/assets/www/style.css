@@ -463,6 +463,19 @@ body {
   text-transform: none;
 }
 
+.vsm-badge {
+  display: inline-block;
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  padding: 1px 6px;
+  margin-left: 4px;
+  font-size: 10px;
+  border-radius: 2px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
 .muted { color: var(--muted); }
 .ping-ok { color: var(--green); }
 .ping-warn { color: var(--amber); }

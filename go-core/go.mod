@@ -9,6 +9,7 @@ require (
 	github.com/gorilla/websocket v1.5.3
 	github.com/hashicorp/yamux v0.1.2
 	github.com/oschwald/geoip2-golang v1.13.0
+	github.com/quic-go/quic-go v0.67.0
 	github.com/refraction-networking/utls v1.8.2
 	github.com/sagernet/sing v0.9.7-0.20261206004712-46da6330808e
 	github.com/sagernet/sing-box v1.14.9

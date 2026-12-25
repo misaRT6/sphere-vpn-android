@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -156,7 +157,7 @@ func StartActiveNode(nodeID string, nativeLibDir string, platform MobilePlatform
 	clashSecret := hex.EncodeToString(secBytes[:])
 
 	singBoxLogPath := filepath.Join(baseDir, "work", "singbox.log")
-	_ = os.Remove(singBoxLogPath)
+	rotateSingBoxLog(singBoxLogPath)
 
 	cfgBytes, err := buildAndroidSingBoxConfigFull(target, settings, bridgePort, clashSecret, singBoxLogPath)
 	if err != nil {
@@ -172,7 +173,7 @@ func StartActiveNode(nodeID string, nativeLibDir string, platform MobilePlatform
 		return "", err
 	}
 
-	bridge := &libboxBridge{mobile: platform}
+	bridge := newLibboxBridge(platform)
 	srv, err := libbox.NewCommandServer(bridge, bridge)
 	if err != nil {
 		if vsmSession != nil {
@@ -237,6 +238,44 @@ func StartActiveNode(nodeID string, nativeLibDir string, platform MobilePlatform
 	return string(b), nil
 }
 
+const (
+	singBoxLogMaxBytes = 2 << 20 // 2 МБ — порог ротации singbox.log
+)
+
+// rotateSingBoxLog вызывается при старте туннеля: лог крупнее 2 МБ сдвигается
+// в singbox.log.1 (предыдущий архив удаляется), меньший — просто стирается.
+func rotateSingBoxLog(logPath string) {
+	fi, err := os.Stat(logPath)
+	if err != nil {
+		return
+	}
+	if fi.Size() > singBoxLogMaxBytes {
+		_ = os.Remove(logPath + ".1")
+		_ = os.Rename(logPath, logPath+".1")
+		return
+	}
+	_ = os.Remove(logPath)
+}
+
+// archiveSingBoxLog сохраняет текущий лог в singbox.log.1 и обрезает живой файл.
+// sing-box держит fd открытым с O_APPEND и не переоткрывает файл, поэтому
+// переименование сломало бы лог — копируем и обрезаем. Диск ограничен ~4 МБ
+// (живой файл + архив) при сколь угодно длинной сессии.
+func archiveSingBoxLog(logPath string) {
+	tmp := logPath + ".rot.tmp"
+	src, err := os.Open(logPath)
+	if err == nil {
+		dst, dErr := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+		if dErr == nil {
+			_, _ = io.Copy(dst, src)
+			_ = dst.Close()
+			_ = os.Rename(tmp, logPath+".1")
+		}
+		_ = src.Close()
+	}
+	_ = os.Truncate(logPath, 0)
+}
+
 func tailSingBoxLogFile(stopCh chan struct{}, logPath string, platform MobilePlatform) {
 	const maxLogBytes = 2 * 1024 * 1024 // 2 МБ лимит, чтобы лог не рос бесконечно при многодневной сессии
 	var offset int64
@@ -273,7 +312,7 @@ func tailSingBoxLogFile(stopCh chan struct{}, logPath string, platform MobilePla
 			}
 			_ = f.Close()
 			if offset > maxLogBytes {
-				_ = os.Truncate(logPath, 0)
+				archiveSingBoxLog(logPath)
 				offset = 0
 			}
 		}

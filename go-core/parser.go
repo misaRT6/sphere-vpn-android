@@ -1,4 +1,4 @@
-﻿package shermecore
+package shermecore
 
 import (
 	"context"
@@ -13,78 +13,84 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"sherme-core/pkg/proto"
 )
 
 type ServerNode struct {
-	ID                string  `json:"id"`
-	Name              string  `json:"name"`
-	Protocol          string  `json:"protocol"` // vless, vmess, hysteria2, ss, socks, trojan, wireguard, tuic
-	Server            string  `json:"server"`
-	ResolvedIP        string  `json:"resolvedIp"`
-	Port              int     `json:"port"`
-	UUID              string  `json:"uuid"`
-	Password          string  `json:"password"`
-	Username          string  `json:"username"`
-	AlterID           int     `json:"alterId"`
-	Cipher            string  `json:"cipher"`
-	Flow              string  `json:"flow"`
-	Encryption        string  `json:"encryption,omitempty"`
-	Network           string  `json:"network"`  // tcp, udp, ws, grpc, http, xhttp, httpupgrade
-	Security          string  `json:"security"` // none, tls, reality
-	SNI               string  `json:"sni"`
-	Fingerprint       string  `json:"fingerprint"`
-	PublicKey         string  `json:"publicKey"`
-	ShortID           string  `json:"shortId"`
-	Path              string  `json:"path"`
-	Host              string  `json:"host"`
-	ServiceName       string  `json:"serviceName"`
-	ALPN              string  `json:"alpn"`
-	ObfsType          string  `json:"obfsType"`
-	ObfsPassword      string  `json:"obfsPassword"`
-	Insecure          bool    `json:"insecure"`
-	SubID             string  `json:"subId"`
-	Country           string  `json:"country"`
-	CountryCode       string  `json:"countryCode"`
-	City              string  `json:"city"`
-	Lat               float64 `json:"lat"`
-	Lon               float64 `json:"lon"`
-	Ping              int     `json:"ping"`
-	SpeedMbps         float64 `json:"speedMbps"` // Р РµР·СѓР»СЊС‚Р°С‚ РІСЃС‚СЂРѕРµРЅРЅРѕРіРѕ СЃРїРёРґС‚РµСЃС‚Р° (#3)
-	Favorite          bool    `json:"favorite"`  // РР·Р±СЂР°РЅРЅС‹Р№ СЃРµСЂРІРµСЂ (#9)
-	Tag               string  `json:"tag"`       // РљР°С‚РµРіРѕСЂРёСЏ/С‚РµРі (#9)
-	RawURI            string  `json:"rawUri,omitempty"`  // РСЃС…РѕРґРЅС‹Р№ РёР»Рё РєР°РЅРѕРЅРёС‡РµСЃРєРёР№ URI РґР»СЏ QR-РєРѕРґР°
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	Protocol     string  `json:"protocol"` // vless, vmess, hysteria2, ss, socks, trojan, wireguard, tuic
+	Server       string  `json:"server"`
+	ResolvedIP   string  `json:"resolvedIp"`
+	Port         int     `json:"port"`
+	UUID         string  `json:"uuid"`
+	Password     string  `json:"password"`
+	Username     string  `json:"username"`
+	AlterID      int     `json:"alterId"`
+	Cipher       string  `json:"cipher"`
+	Flow         string  `json:"flow"`
+	Encryption   string  `json:"encryption,omitempty"`
+	Network      string  `json:"network"`  // tcp, udp, ws, grpc, http, xhttp, httpupgrade
+	Security     string  `json:"security"` // none, tls, reality
+	SNI          string  `json:"sni"`
+	Fingerprint  string  `json:"fingerprint"`
+	PublicKey    string  `json:"publicKey"`
+	ShortID      string  `json:"shortId"`
+	Path         string  `json:"path"`
+	Host         string  `json:"host"`
+	ServiceName  string  `json:"serviceName"`
+	ALPN         string  `json:"alpn"`
+	ObfsType     string  `json:"obfsType"`
+	ObfsPassword string  `json:"obfsPassword"`
+	Insecure     bool    `json:"insecure"`
+	SubID        string  `json:"subId"`
+	Country      string  `json:"country"`
+	CountryCode  string  `json:"countryCode"`
+	City         string  `json:"city"`
+	Lat          float64 `json:"lat"`
+	Lon          float64 `json:"lon"`
+	Ping         int     `json:"ping"`
+	SpeedMbps    float64 `json:"speedMbps"`        // Р РµР·СѓР»СЊС‚Р°С‚ РІСЃС‚СЂРѕРµРЅРЅРѕРіРѕ СЃРїРёРґС‚РµСЃС‚Р° (#3)
+	Favorite     bool    `json:"favorite"`         // РР·Р±СЂР°РЅРЅС‹Р№ СЃРµСЂРІРµСЂ (#9)
+	Tag          string  `json:"tag"`              // РљР°С‚РµРіРѕСЂРёСЏ/С‚РµРі (#9)
+	RawURI       string  `json:"rawUri,omitempty"` // РСЃС…РѕРґРЅС‹Р№ РёР»Рё РєР°РЅРѕРЅРёС‡РµСЃРєРёР№ URI РґР»СЏ QR-РєРѕРґР°
 	// WireGuard / AmneziaWG
-	PrivateKey        string  `json:"privateKey,omitempty"`
-	PeerPublicKey     string  `json:"peerPublicKey,omitempty"`
-	PreSharedKey      string  `json:"preSharedKey,omitempty"`
-	LocalAddress      string  `json:"localAddress,omitempty"`
-	MTU               int     `json:"mtu,omitempty"`
-	Reserved          string  `json:"reserved,omitempty"`
-	JunkPacketCount   int     `json:"junkPacketCount,omitempty"`
-	Jmin              int     `json:"jmin,omitempty"`
-	Jmax              int     `json:"jmax,omitempty"`
+	PrivateKey      string `json:"privateKey,omitempty"`
+	PeerPublicKey   string `json:"peerPublicKey,omitempty"`
+	PreSharedKey    string `json:"preSharedKey,omitempty"`
+	LocalAddress    string `json:"localAddress,omitempty"`
+	MTU             int    `json:"mtu,omitempty"`
+	Reserved        string `json:"reserved,omitempty"`
+	JunkPacketCount int    `json:"junkPacketCount,omitempty"`
+	Jmin            int    `json:"jmin,omitempty"`
+	Jmax            int    `json:"jmax,omitempty"`
 	// TUIC
-	CongestionControl string  `json:"congestionControl,omitempty"`
-	UDPRelayMode      string  `json:"udpRelayMode,omitempty"`
+	CongestionControl string `json:"congestionControl,omitempty"`
+	UDPRelayMode      string `json:"udpRelayMode,omitempty"`
 	// XHTTP / SplitHTTP
-	XhttpMode         string  `json:"xhttpMode,omitempty"`
-	XhttpExtra        string  `json:"xhttpExtra,omitempty"`
+	XhttpMode  string `json:"xhttpMode,omitempty"`
+	XhttpExtra string `json:"xhttpExtra,omitempty"`
 	// VSM (Video Segment Masking)
-	VsmBaseURL        string  `json:"vsmBaseUrl,omitempty"`
-	VsmEdgeIP         string  `json:"vsmEdgeIp,omitempty"`
-	VsmDoH            string  `json:"vsmDoh,omitempty"`
-	VsmPoolSize       int     `json:"vsmPoolSize,omitempty"`
-	VsmRotationMin    int     `json:"vsmRotationMin,omitempty"`
-	VsmTLSFrag        *bool   `json:"vsmTlsFrag,omitempty"`
-	VsmEcoCache       *bool         `json:"vsmEcoCache,omitempty"`
-	VsmFallbackChans  string        `json:"vsmFallbackChannels,omitempty"`
-	VsmTransport      string        `json:"vsmTransport,omitempty"`
-	VsmXHTTPMode      string        `json:"vsmXhttpMode,omitempty"`
-	VsmFallbackCDNs   string        `json:"vsmFallbackCdns,omitempty"`
+	VsmBaseURL       string `json:"vsmBaseUrl,omitempty"`
+	VsmEdgeIP        string `json:"vsmEdgeIp,omitempty"`
+	VsmDoH           string `json:"vsmDoh,omitempty"`
+	VsmPoolSize      int    `json:"vsmPoolSize,omitempty"`
+	VsmRotationMin   int    `json:"vsmRotationMin,omitempty"`
+	VsmTLSFrag       *bool  `json:"vsmTlsFrag,omitempty"`
+	VsmEcoCache      *bool  `json:"vsmEcoCache,omitempty"`
+	VsmFallbackChans string `json:"vsmFallbackChannels,omitempty"`
+	VsmTransport     string `json:"vsmTransport,omitempty"`
+	VsmXHTTPMode     string `json:"vsmXhttpMode,omitempty"`
+	VsmFallbackCDNs  string `json:"vsmFallbackCdns,omitempty"`
+	// VSM v3/v4: PQ-ключ, профиль ML-DPI шейпера и пресет камуфляжа
+	VsmPQPublicKey          string `json:"vsmPqPublicKey,omitempty"`
+	VsmShaperProfile        string `json:"vsmShaperProfile,omitempty"`
+	VsmCamouflagePresetFile string `json:"vsmCamouflagePresetFile,omitempty"`
 	// Мульти-серверные JSON-конфиги (sing-box urltest / Xray leastPing balancer)
-	RawJSON           string        `json:"rawJson,omitempty"`
-	JSONEngine        string        `json:"jsonEngine,omitempty"`
-	SubNodes          []*ServerNode `json:"subNodes,omitempty"`
+	RawJSON    string        `json:"rawJson,omitempty"`
+	JSONEngine string        `json:"jsonEngine,omitempty"`
+	SubNodes   []*ServerNode `json:"subNodes,omitempty"`
 }
 
 func ParseRawLinks(input string, subID string) []*ServerNode {
@@ -939,6 +945,37 @@ func parseWireGuardConf(confText string, subID string) (*ServerNode, error) {
 	}, nil
 }
 
+// validVsmPQKey проверяет base64url ML-KEM-768 ключ сервера; битый ключ
+// превращается в пустую строку — клиент откатится на классический X25519 handshake.
+func validVsmPQKey(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if _, err := proto.ParsePQPublicKeyB64(s); err != nil {
+		return ""
+	}
+	return s
+}
+
+// normalizeShaperProfile приводит профиль ML-DPI шейпера к каноническому виду.
+// Пустое значение — профиль не задан; неизвестное — безопасный фоллбэк balanced
+// (тот же дефолт, что у proto.ParseShaperProfile в vsm-core).
+func normalizeShaperProfile(vals ...string) string {
+	switch strings.ToLower(firstNonEmpty(vals...)) {
+	case "off":
+		return "off"
+	case "stealth":
+		return "stealth"
+	case "balanced":
+		return "balanced"
+	case "":
+		return ""
+	default:
+		return "balanced"
+	}
+}
+
 func parseVsmURI(uri string, subID string) (*ServerNode, error) {
 	normalized := uri
 	lower := strings.ToLower(normalized)
@@ -1023,36 +1060,43 @@ func parseVsmURI(uri string, subID string) (*ServerNode, error) {
 		resolvedIP = ip.String()
 	}
 
+	pqKey := validVsmPQKey(firstNonEmpty(q.Get("pq"), q.Get("pqPublicKey"), q.Get("pq_public_key")))
+	shaper := normalizeShaperProfile(q.Get("shaper"), q.Get("shaperProfile"), q.Get("shaper_profile"))
+	preset := firstNonEmpty(q.Get("preset"), q.Get("presetFile"), q.Get("camouflagePreset"))
+
 	remark := cleanRemark(u.Fragment, fmt.Sprintf("VSM %s", sni))
 	node := &ServerNode{
-		ID:               newNodeID(),
-		Name:             remark,
-		Protocol:         "vsm",
-		Server:           host,
-		ResolvedIP:       resolvedIP,
-		Port:             port,
-		Password:         userPSK,
-		PublicKey:        serverPub,
-		Network:          "wss",
-		Security:         "tls",
-		SNI:              sni,
-		Fingerprint:      "chrome",
-		Insecure:         isTrueParam(q.Get("insecure")) || isTrueParam(q.Get("allowInsecure")),
-		SubID:            subID,
-		Country:          "Unknown",
-		CountryCode:      "UN",
-		RawURI:           uri,
-		VsmBaseURL:       strings.TrimRight(baseURL, "/"),
-		VsmEdgeIP:        edgeIP,
-		VsmDoH:           firstNonEmpty(q.Get("doh"), q.Get("dohServer")),
-		VsmPoolSize:      asInt(q.Get("pool"), 3),
-		VsmRotationMin:   asInt(q.Get("rot"), 35),
-		VsmTLSFrag:       tlsFragPtr,
-		VsmEcoCache:      ecoPtr,
-		VsmFallbackChans: firstNonEmpty(q.Get("channels"), q.Get("fallbackChannels")),
-		VsmTransport:     firstNonEmpty(q.Get("transport"), q.Get("tr")),
-		VsmXHTTPMode:     firstNonEmpty(q.Get("xhttpMode"), q.Get("xhttp_mode"), q.Get("mode")),
-		VsmFallbackCDNs:  firstNonEmpty(q.Get("cdn"), q.Get("fallbackBaseUrls")),
+		ID:                      newNodeID(),
+		Name:                    remark,
+		Protocol:                "vsm",
+		Server:                  host,
+		ResolvedIP:              resolvedIP,
+		Port:                    port,
+		Password:                userPSK,
+		PublicKey:               serverPub,
+		Network:                 "wss",
+		Security:                "tls",
+		SNI:                     sni,
+		Fingerprint:             "chrome",
+		Insecure:                isTrueParam(q.Get("insecure")) || isTrueParam(q.Get("allowInsecure")),
+		SubID:                   subID,
+		Country:                 "Unknown",
+		CountryCode:             "UN",
+		RawURI:                  uri,
+		VsmBaseURL:              strings.TrimRight(baseURL, "/"),
+		VsmEdgeIP:               edgeIP,
+		VsmDoH:                  firstNonEmpty(q.Get("doh"), q.Get("dohServer")),
+		VsmPoolSize:             asInt(q.Get("pool"), 3),
+		VsmRotationMin:          asInt(q.Get("rot"), 35),
+		VsmTLSFrag:              tlsFragPtr,
+		VsmEcoCache:             ecoPtr,
+		VsmFallbackChans:        firstNonEmpty(q.Get("channels"), q.Get("fallbackChannels")),
+		VsmTransport:            firstNonEmpty(q.Get("transport"), q.Get("tr")),
+		VsmXHTTPMode:            firstNonEmpty(q.Get("xhttpMode"), q.Get("xhttp_mode"), q.Get("mode")),
+		VsmFallbackCDNs:         firstNonEmpty(q.Get("cdn"), q.Get("fallbackBaseUrls")),
+		VsmPQPublicKey:          pqKey,
+		VsmShaperProfile:        shaper,
+		VsmCamouflagePresetFile: preset,
 	}
 	return node, nil
 }
@@ -1066,6 +1110,8 @@ func parseVsmClientJSON(input string, subID string) (*ServerNode, error) {
 		ServerPubHex    string `json:"serverPubHex"`
 		UserPSKHex      string `json:"userPskHex"`
 		RotationMinutes int    `json:"rotationMinutes"`
+		PQPublicKey     string `json:"pqPublicKey"`
+		ShaperProfile   string `json:"shaperProfile"`
 		Camouflage      struct {
 			BaseURL            string   `json:"baseUrl"`
 			FallbackBaseURLs   []string `json:"fallbackBaseUrls"`
@@ -1076,7 +1122,8 @@ func parseVsmClientJSON(input string, subID string) (*ServerNode, error) {
 			TLSFragment        struct {
 				Enabled bool `json:"enabled"`
 			} `json:"tlsFragment"`
-			EcoCache struct {
+			PresetFile string `json:"presetFile"`
+			EcoCache   struct {
 				Enabled bool `json:"enabled"`
 			} `json:"ecoCache"`
 		} `json:"camouflage"`
@@ -1125,33 +1172,36 @@ func parseVsmClientJSON(input string, subID string) (*ServerNode, error) {
 	remark := firstNonEmpty(strings.TrimSpace(raw.Name), fmt.Sprintf("VSM %s", firstNonEmpty(sni, host)))
 
 	node := &ServerNode{
-		ID:               newNodeID(),
-		Name:             remark,
-		Protocol:         "vsm",
-		Server:           host,
-		ResolvedIP:       resolvedIP,
-		Port:             port,
-		Password:         strings.TrimSpace(raw.UserPSKHex),
-		PublicKey:        strings.TrimSpace(raw.ServerPubHex),
-		Network:          "wss",
-		Security:         "tls",
-		SNI:              firstNonEmpty(sni, host),
-		Fingerprint:      "chrome",
-		Insecure:         raw.Camouflage.InsecureSkipVerify,
-		SubID:            subID,
-		Country:          "Unknown",
-		CountryCode:      "UN",
-		VsmBaseURL:       baseURL,
-		VsmEdgeIP:        edgeIP,
-		VsmDoH:           strings.TrimSpace(raw.Camouflage.DoHServer),
-		VsmPoolSize:      raw.PoolSize,
-		VsmRotationMin:   raw.RotationMinutes,
-		VsmTLSFrag:       &frag,
-		VsmEcoCache:      &eco,
-		VsmFallbackChans: strings.Join(raw.Camouflage.FallbackChannels, ","),
-		VsmTransport:     strings.TrimSpace(raw.Transport),
-		VsmXHTTPMode:     strings.TrimSpace(raw.XHTTPMode),
-		VsmFallbackCDNs:  strings.Join(raw.Camouflage.FallbackBaseURLs, ","),
+		ID:                      newNodeID(),
+		Name:                    remark,
+		Protocol:                "vsm",
+		Server:                  host,
+		ResolvedIP:              resolvedIP,
+		Port:                    port,
+		Password:                strings.TrimSpace(raw.UserPSKHex),
+		PublicKey:               strings.TrimSpace(raw.ServerPubHex),
+		Network:                 "wss",
+		Security:                "tls",
+		SNI:                     firstNonEmpty(sni, host),
+		Fingerprint:             "chrome",
+		Insecure:                raw.Camouflage.InsecureSkipVerify,
+		SubID:                   subID,
+		Country:                 "Unknown",
+		CountryCode:             "UN",
+		VsmBaseURL:              baseURL,
+		VsmEdgeIP:               edgeIP,
+		VsmDoH:                  strings.TrimSpace(raw.Camouflage.DoHServer),
+		VsmPoolSize:             raw.PoolSize,
+		VsmRotationMin:          raw.RotationMinutes,
+		VsmTLSFrag:              &frag,
+		VsmEcoCache:             &eco,
+		VsmFallbackChans:        strings.Join(raw.Camouflage.FallbackChannels, ","),
+		VsmTransport:            strings.TrimSpace(raw.Transport),
+		VsmXHTTPMode:            strings.TrimSpace(raw.XHTTPMode),
+		VsmFallbackCDNs:         strings.Join(raw.Camouflage.FallbackBaseURLs, ","),
+		VsmPQPublicKey:          validVsmPQKey(raw.PQPublicKey),
+		VsmShaperProfile:        normalizeShaperProfile(raw.ShaperProfile),
+		VsmCamouflagePresetFile: strings.TrimSpace(raw.Camouflage.PresetFile),
 	}
 	node.RawURI = NodeToURI(node)
 	return node, nil
@@ -1505,6 +1555,15 @@ func NodeToURI(s *ServerNode) string {
 		if s.VsmFallbackCDNs != "" {
 			v.Set("cdn", s.VsmFallbackCDNs)
 		}
+		if s.VsmPQPublicKey != "" {
+			v.Set("pq", s.VsmPQPublicKey)
+		}
+		if s.VsmShaperProfile != "" {
+			v.Set("shaper", s.VsmShaperProfile)
+		}
+		if s.VsmCamouflagePresetFile != "" {
+			v.Set("preset", s.VsmCamouflagePresetFile)
+		}
 		userPSK := firstNonEmpty(s.Password, s.UUID, s.PreSharedKey)
 		qs := ""
 		if len(v) > 0 {
@@ -1514,4 +1573,3 @@ func NodeToURI(s *ServerNode) string {
 	}
 	return ""
 }
-

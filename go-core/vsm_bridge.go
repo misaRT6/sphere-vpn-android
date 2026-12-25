@@ -130,9 +130,15 @@ func BuildVsmClientConfig(node *ServerNode, s AppSettings) (rutwisvpn.ClientConf
 	}
 
 	return rutwisvpn.ClientConfig{
-		Transport:       strings.TrimSpace(node.VsmTransport),
-		XHTTPMode:       strings.TrimSpace(node.VsmXHTTPMode),
-		PoolSize:        poolSize,
+		Transport: strings.TrimSpace(node.VsmTransport),
+		XHTTPMode: strings.TrimSpace(node.VsmXHTTPMode),
+		PoolSize:  poolSize,
+		// VSM v3/v4: PQ-гибридный handshake (пусто — классический X25519),
+		// профиль ML-DPI шейпера (пусто/неизвестно — balanced в vsm-core)
+		// и путь к внешнему JSON-пресету камуфляжа.
+		PQPublicKey:          strings.TrimSpace(node.VsmPQPublicKey),
+		ShaperProfile:        strings.TrimSpace(node.VsmShaperProfile),
+		CamouflagePresetFile: strings.TrimSpace(node.VsmCamouflagePresetFile),
 		ServerPubHex:    serverPub,
 		UserPSKHex:      userPSK,
 		RotationMinutes: rotMin,
@@ -236,8 +242,18 @@ func startVsmBridgeSession(node *ServerNode, settings AppSettings, protect Mobil
 
 	ctx, cancel := context.WithCancel(context.Background())
 	if protect != nil {
-		protect.OnLog(fmt.Sprintf("[VSM] Запуск VSM (Video Segment Masking) (%s, Edge=%s, Pool=%d, TLSFrag=%v)...",
-			cfg.Camouflage.BaseURL, firstNonEmpty(cfg.Camouflage.EdgeIP, "auto"), cfg.PoolSize, cfg.Camouflage.TLSFragment.Enabled))
+		features := ""
+		if cfg.PQPublicKey != "" {
+			features += ", PQ-768"
+		}
+		if cfg.ShaperProfile != "" {
+			features += ", Shaper=" + cfg.ShaperProfile
+		}
+		if strings.TrimSpace(node.VsmCamouflagePresetFile) != "" {
+			features += ", Preset=" + strings.TrimSpace(node.VsmCamouflagePresetFile)
+		}
+		protect.OnLog(fmt.Sprintf("[VSM] Запуск VSM (Video Segment Masking) (%s, Edge=%s, Pool=%d, TLSFrag=%v%s)...",
+			cfg.Camouflage.BaseURL, firstNonEmpty(cfg.Camouflage.EdgeIP, "auto"), cfg.PoolSize, cfg.Camouflage.TLSFragment.Enabled, features))
 	}
 
 	if err := cli.Start(ctx); err != nil {

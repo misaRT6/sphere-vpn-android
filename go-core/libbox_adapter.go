@@ -1,9 +1,11 @@
 package shermecore
 
 import (
+	"container/list"
 	"fmt"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -15,6 +17,9 @@ type MobilePlatform interface {
 	OpenTun(mtu int32, ipv4Addr string, dnsServer string, excludeCIDRs string) (int32, error)
 	ProtectFd(fd int32) error
 	FindConnectionOwnerUid(ipProtocol int32, sourceAddress string, sourcePort int32, destinationAddress string, destinationPort int32) (int32, error)
+	// FindConnectionOwner — единый вызов платформы: возвращает "uid:packageName"
+	// (имя пакета может отсутствовать) или пустую строку, если владелец не найден.
+	FindConnectionOwner(ipProtocol int32, sourceAddr string, sourcePort int32, destAddr string, destPort int32) string
 	PackageNamesByUid(uid int32) string
 	OnLog(line string)
 	OnServiceStop()
@@ -33,6 +38,18 @@ type libboxBridge struct {
 	mobile   MobilePlatform
 	mu       sync.Mutex
 	listener libbox.InterfaceUpdateListener
+	// ownerCache — LRU 5-tuple -> владелец соединения; pkgCache — LRU uid -> имена пакетов.
+	// Оба ограничивают число дорогих вызовов Android API (getConnectionOwnerUid / getNameForUid).
+	ownerCache *lruCache
+	pkgCache   *lruCache
+}
+
+func newLibboxBridge(mobile MobilePlatform) *libboxBridge {
+	return &libboxBridge{
+		mobile:     mobile,
+		ownerCache: newLRUCache(connectionOwnerCacheSize),
+		pkgCache:   newLRUCache(connectionOwnerCacheSize),
+	}
 }
 
 var (
@@ -179,32 +196,160 @@ func (b *libboxBridge) UseProcFS() bool {
 	return false
 }
 
+// connectionOwnerInfo — результат поиска владельца соединения.
+type connectionOwnerInfo struct {
+	UID      int32
+	Packages []string
+}
+
+const connectionOwnerCacheSize = 256
+
+// ownerKey строит ключ LRU-кэша из 5-tuple соединения.
+func ownerKey(ipProtocol int32, sourceAddress string, sourcePort int32, destinationAddress string, destinationPort int32) string {
+	return strconv.FormatInt(int64(ipProtocol), 10) + "|" + sourceAddress + "|" +
+		strconv.FormatInt(int64(sourcePort), 10) + "|" + destinationAddress + "|" +
+		strconv.FormatInt(int64(destinationPort), 10)
+}
+
+// parseOwnerString разбирает ответ платформы "uid:packageName". Имя пакета
+// может быть пустым ("uid") или содержать двоеточия (shared uid "pkgA:pkgB"),
+// поэтому разделитель — первое двоеточие.
+func parseOwnerString(s string) (connectionOwnerInfo, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return connectionOwnerInfo{}, false
+	}
+	uidPart := s
+	pkgPart := ""
+	if idx := strings.Index(s, ":"); idx >= 0 {
+		uidPart, pkgPart = s[:idx], s[idx+1:]
+	}
+	uid64, err := strconv.ParseInt(strings.TrimSpace(uidPart), 10, 32)
+	if err != nil || uid64 <= 0 {
+		return connectionOwnerInfo{}, false
+	}
+	var pkgs []string
+	for _, p := range strings.Split(pkgPart, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			pkgs = append(pkgs, p)
+		}
+	}
+	return connectionOwnerInfo{UID: int32(uid64), Packages: pkgs}, true
+}
+
 func (b *libboxBridge) FindConnectionOwner(ipProtocol int32, sourceAddress string, sourcePort int32, destinationAddress string, destinationPort int32) (*libbox.ConnectionOwner, error) {
 	if b.mobile == nil {
 		return &libbox.ConnectionOwner{}, nil
 	}
+	key := ownerKey(ipProtocol, sourceAddress, sourcePort, destinationAddress, destinationPort)
+	if cached, ok := b.ownerCache.Get(key); ok {
+		if info, ok := cached.(connectionOwnerInfo); ok {
+			return buildConnectionOwner(info), nil
+		}
+	}
+	info := b.lookupConnectionOwner(ipProtocol, sourceAddress, sourcePort, destinationAddress, destinationPort)
+	b.ownerCache.Put(key, info)
+	return buildConnectionOwner(info), nil
+}
+
+// lookupConnectionOwner предпочитает единый вызов платформы FindConnectionOwner
+// ("uid:packageName") и падает обратно на раздельные FindConnectionOwnerUid +
+// PackageNamesByUid для старых биндингов.
+func (b *libboxBridge) lookupConnectionOwner(ipProtocol int32, sourceAddress string, sourcePort int32, destinationAddress string, destinationPort int32) connectionOwnerInfo {
+	if ownerStr := strings.TrimSpace(b.mobile.FindConnectionOwner(ipProtocol, sourceAddress, sourcePort, destinationAddress, destinationPort)); ownerStr != "" {
+		if info, ok := parseOwnerString(ownerStr); ok {
+			return info
+		}
+	}
 	uid, err := b.mobile.FindConnectionOwnerUid(ipProtocol, sourceAddress, sourcePort, destinationAddress, destinationPort)
 	if err != nil || uid <= 0 {
-		return &libbox.ConnectionOwner{}, nil
+		return connectionOwnerInfo{}
 	}
-	owner := &libbox.ConnectionOwner{
-		UserId: uid,
+	return connectionOwnerInfo{UID: uid, Packages: b.packageNamesByUid(uid)}
+}
+
+// packageNamesByUid возвращает имена пакетов uid через LRU-кэш поверх платформы.
+func (b *libboxBridge) packageNamesByUid(uid int32) []string {
+	if uid <= 0 {
+		return nil
 	}
-	rawPkgs := strings.TrimSpace(b.mobile.PackageNamesByUid(uid))
-	if rawPkgs != "" {
-		var pkgs []string
-		for _, p := range strings.Split(rawPkgs, ",") {
-			p = strings.TrimSpace(p)
-			if p != "" {
-				pkgs = append(pkgs, p)
-			}
-		}
-		if len(pkgs) > 0 {
-			owner.ProcessPath = pkgs[0]
-			owner.SetAndroidPackageNames(&simpleStrIter{items: pkgs})
+	if cached, ok := b.pkgCache.Get(strconv.FormatInt(int64(uid), 10)); ok {
+		if pkgs, ok := cached.([]string); ok {
+			return pkgs
 		}
 	}
-	return owner, nil
+	var pkgs []string
+	for _, p := range strings.Split(strings.TrimSpace(b.mobile.PackageNamesByUid(uid)), ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			pkgs = append(pkgs, p)
+		}
+	}
+	b.pkgCache.Put(strconv.FormatInt(int64(uid), 10), pkgs)
+	return pkgs
+}
+
+func buildConnectionOwner(info connectionOwnerInfo) *libbox.ConnectionOwner {
+	owner := &libbox.ConnectionOwner{UserId: info.UID}
+	if len(info.Packages) > 0 {
+		owner.ProcessPath = info.Packages[0]
+		owner.SetAndroidPackageNames(&simpleStrIter{items: info.Packages})
+	}
+	return owner
+}
+
+// lruCache — потокобезопасный LRU-кэш фиксированного размера (чистая Go-логика,
+// без Android-зависимостей — покрывается unit-тестами).
+type lruCache struct {
+	mu    sync.Mutex
+	cap   int
+	items map[string]*list.Element
+	order *list.List // front = MRU
+}
+
+func newLRUCache(capacity int) *lruCache {
+	if capacity <= 0 {
+		capacity = 1
+	}
+	return &lruCache{
+		cap:   capacity,
+		items: make(map[string]*list.Element, capacity),
+		order: list.New(),
+	}
+}
+
+func (c *lruCache) Get(key string) (interface{}, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.items[key]; ok {
+		c.order.MoveToFront(el)
+		return el.Value.(*cacheEntry).value, true
+	}
+	return nil, false
+}
+
+func (c *lruCache) Put(key string, value interface{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.items[key]; ok {
+		el.Value.(*cacheEntry).value = value
+		c.order.MoveToFront(el)
+		return
+	}
+	if len(c.items) >= c.cap {
+		if oldest := c.order.Back(); oldest != nil {
+			c.order.Remove(oldest)
+			delete(c.items, oldest.Value.(*cacheEntry).key)
+		}
+	}
+	el := c.order.PushFront(&cacheEntry{key: key, value: value})
+	c.items[key] = el
+}
+
+// cacheEntry — пара ключ/значение в списке LRU-порядка; ключ нужен при
+// вытеснении старейшего элемента, значение отдаётся через Get.
+type cacheEntry struct {
+	key   string
+	value interface{}
 }
 
 func (b *libboxBridge) StartDefaultInterfaceMonitor(listener libbox.InterfaceUpdateListener) error {
@@ -334,28 +479,28 @@ func (b *libboxBridge) GetInterfaces() (libbox.NetworkInterfaceIterator, error) 
 	return &simpleIfaceIter{items: out}, nil
 }
 
-func (b *libboxBridge) UnderNetworkExtension() bool                               { return false }
-func (b *libboxBridge) UnderAppStore() bool                                       { return false }
-func (b *libboxBridge) IncludeAllNetworks() bool                                  { return false }
-func (b *libboxBridge) ReadWIFIState() *libbox.WIFIState                          { return nil }
-func (b *libboxBridge) ClearDNSCache()                                            {}
-func (b *libboxBridge) SendNotification(_ *libbox.Notification) error             { return nil }
-func (b *libboxBridge) CancelNotification(_ string, _ int32) error                { return nil }
+func (b *libboxBridge) UnderNetworkExtension() bool                                { return false }
+func (b *libboxBridge) UnderAppStore() bool                                        { return false }
+func (b *libboxBridge) IncludeAllNetworks() bool                                   { return false }
+func (b *libboxBridge) ReadWIFIState() *libbox.WIFIState                           { return nil }
+func (b *libboxBridge) ClearDNSCache()                                             {}
+func (b *libboxBridge) SendNotification(_ *libbox.Notification) error              { return nil }
+func (b *libboxBridge) CancelNotification(_ string, _ int32) error                 { return nil }
 func (b *libboxBridge) StartNeighborMonitor(_ libbox.NeighborUpdateListener) error { return nil }
 func (b *libboxBridge) CloseNeighborMonitor(_ libbox.NeighborUpdateListener) error { return nil }
-func (b *libboxBridge) RegisterMyInterface(_ string)                              {}
-func (b *libboxBridge) UsePlatformShell() bool                                    { return false }
-func (b *libboxBridge) CheckPlatformShell() error                                 { return fmt.Errorf("unsupported") }
+func (b *libboxBridge) RegisterMyInterface(_ string)                               {}
+func (b *libboxBridge) UsePlatformShell() bool                                     { return false }
+func (b *libboxBridge) CheckPlatformShell() error                                  { return fmt.Errorf("unsupported") }
 func (b *libboxBridge) OpenShellSession(_ *libbox.PlatformUser, _ string, _ libbox.StringIterator, _ string, _ int32, _ int32) (libbox.ShellSession, error) {
 	return nil, fmt.Errorf("unsupported")
 }
 func (b *libboxBridge) LookupUser(_ string) (*libbox.PlatformUser, error) {
 	return nil, fmt.Errorf("unsupported")
 }
-func (b *libboxBridge) LookupSFTPServer() (string, error)    { return "", fmt.Errorf("unsupported") }
+func (b *libboxBridge) LookupSFTPServer() (string, error)     { return "", fmt.Errorf("unsupported") }
 func (b *libboxBridge) ReadSystemSSHHostKey() (string, error) { return "", fmt.Errorf("unsupported") }
-func (b *libboxBridge) TailscaleHostname() string            { return "" }
-func (b *libboxBridge) UsePlatformBridge() bool              { return false }
+func (b *libboxBridge) TailscaleHostname() string             { return "" }
+func (b *libboxBridge) UsePlatformBridge() bool               { return false }
 func (b *libboxBridge) CreateBridge(_ *libbox.BridgeOptions) (libbox.BridgeSession, error) {
 	return nil, fmt.Errorf("unsupported")
 }

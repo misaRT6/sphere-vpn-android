@@ -229,11 +229,20 @@ func (m *MobileApp) saveStateLocked() {
 	if m.stateFile == "" {
 		return
 	}
-	if data, err := json.MarshalIndent(m.state, "", "  "); err == nil {
-		tmpPath := m.stateFile + ".tmp"
-		if err := os.WriteFile(tmpPath, data, 0600); err == nil {
-			_ = os.Rename(tmpPath, m.stateFile)
-		}
+	data, err := json.MarshalIndent(m.state, "", "  ")
+	if err != nil {
+		m.emitLog("[state] сериализация не удалась: " + err.Error())
+		return
+	}
+	// Атомарная запись: временный файл с правами 0600 + переименование, чтобы
+	// прерванная запись не оставила битый state.json.
+	tmpPath := m.stateFile + ".tmp"
+	if err := os.WriteFile(tmpPath, data, 0600); err != nil {
+		m.emitLog("[state] запись state.json не удалась: " + err.Error())
+		return
+	}
+	if err := os.Rename(tmpPath, m.stateFile); err != nil {
+		m.emitLog("[state] замена state.json не удалась: " + err.Error())
 	}
 }
 
@@ -369,11 +378,11 @@ func (m *MobileApp) enrichNodesInBackground(nodes []*ServerNode) {
 		return
 	}
 	type targetSnap struct {
-		node   *ServerNode
-		id     string
-		host   string
-		port   int
-		hasIP  bool
+		node  *ServerNode
+		id    string
+		host  string
+		port  int
+		hasIP bool
 	}
 	m.mu.Lock()
 	snaps := make([]targetSnap, len(nodes))

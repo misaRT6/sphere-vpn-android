@@ -46,6 +46,11 @@ class ShermeVpnService : VpnService(), MobilePlatform {
     private var tunInterface: ParcelFileDescriptor? = null
     private val stopping = AtomicBoolean(false)
     private var netCallback: ConnectivityManager.NetworkCallback? = null
+    // LRU-кэш uid -> имя пакета: ограничивает число вызовов PackageManager.getNameForUid
+    // при активном per-app split tunneling. Потокобезопасность — через synchronized.
+    private val uidPackageCache = object : LinkedHashMap<Int, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, String>?): Boolean = size > 128
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -246,6 +251,34 @@ class ShermeVpnService : VpnService(), MobilePlatform {
 
     override fun protectFd(fd: Int) {
         protect(fd)
+    }
+
+    // Единый вызов платформы для Go-ядра: возвращает "uid:packageName",
+    // либо "uid" без имени пакета, либо пустую строку (Android < Q или ошибка).
+    override fun findConnectionOwner(
+        ipProtocol: Int,
+        sourceAddress: String?,
+        sourcePort: Int,
+        destAddress: String?,
+        destPort: Int
+    ): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return ""
+        if (sourceAddress.isNullOrBlank() || destAddress.isNullOrBlank()) return ""
+        val uid = runCatching {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return ""
+            val local = InetSocketAddress(InetAddress.getByName(sourceAddress), sourcePort)
+            val remote = InetSocketAddress(InetAddress.getByName(destAddress), destPort)
+            cm.getConnectionOwnerUid(ipProtocol, local, remote)
+        }.getOrDefault(-1)
+        if (uid <= 0) return ""
+        val pkg = synchronized(uidPackageCache) {
+            uidPackageCache[uid] ?: run {
+                val name = runCatching { packageManager.getNameForUid(uid) }.getOrNull()?.trim().orEmpty()
+                uidPackageCache[uid] = name
+                name
+            }
+        }
+        return if (pkg.isNotBlank()) "$uid:$pkg" else uid.toString()
     }
 
     override fun findConnectionOwnerUid(

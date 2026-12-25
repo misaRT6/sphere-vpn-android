@@ -197,7 +197,10 @@ class MainActivity : ComponentActivity(), EventBridge {
 
     private fun handleDeepLinkIntent(intent: Intent?) {
         val raw = intent?.dataString ?: return
-        if (!raw.startsWith("sherme://", ignoreCase = true)) return
+        // Поддержка deep-links vsm:// / vless:// наравне с фирменным sherme:// —
+        // AddLinks парсит все поддерживаемые схемы (ParseRawLinks).
+        val isSupported = listOf("sherme://", "vsm://", "vless://").any { raw.startsWith(it, ignoreCase = true) }
+        if (!isSupported) return
         runCatching {
             val args = JSONArray().put(raw).toString()
             Shermecore.callAPI("AddLinks", args)

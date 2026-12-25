@@ -177,6 +177,8 @@ class UpdateChecker(
             context.startActivity(installIntent)
             return "\"Установщик APK запущен\""
         } catch (t: Throwable) {
+            // Fail-closed: не оставляем частично скачанный APK, установку не запускаем.
+            apkFile.delete()
             emitProgress("sherme-android", "error", 0.0, "Ошибка загрузки: ${t.message}")
             throw t
         } finally {

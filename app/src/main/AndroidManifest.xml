@@ -38,6 +38,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="sherme" />
+                <data android:scheme="vsm" />
+                <data android:scheme="vless" />
             </intent-filter>
         </activity-alias>
 
@@ -81,6 +83,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="sherme" />
+                <data android:scheme="vsm" />
+                <data android:scheme="vless" />
             </intent-filter>
         </activity>
 

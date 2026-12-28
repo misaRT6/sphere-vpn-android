@@ -1,4 +1,4 @@
-package rutwisvpn
+package vsm
 
 // Edge AdBlock / Anti-Tracker (VSM v5).
 //

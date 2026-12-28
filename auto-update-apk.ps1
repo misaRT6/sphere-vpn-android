@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$OnlyIfUpdated,
     [switch]$Install,
     [switch]$Release,
@@ -74,18 +74,18 @@ if (Test-Path $VsmSourceDir) {
         @{ Src = "proto\stream.go";       Dst = "proto\stream.go";       RenamePkg = $false },
         @{ Src = "camouflage\browser.go"; Dst = "camouflage\browser.go"; RenamePkg = $false },
         @{ Src = "camouflage\probe.go";   Dst = "camouflage\probe.go";   RenamePkg = $false },
-        @{ Src = "vsm\client.go";         Dst = "rutwisvpn\client.go";   RenamePkg = $true  },
-        @{ Src = "vsm\server.go";         Dst = "rutwisvpn\server.go";   RenamePkg = $true  }
+        @{ Src = "vsm\client.go";         Dst = "vsm\client.go";   RenamePkg = $true  },
+        @{ Src = "vsm\server.go";         Dst = "vsm\server.go";   RenamePkg = $true  }
     )
     foreach ($f in $vsmFiles) {
         $srcPath = Join-Path $VsmSourceDir $f.Src
         if (-not (Test-Path $srcPath)) { continue }
         $dstPath = Join-Path (Join-Path $GoCoreDir "pkg") $f.Dst
         $newText = [System.IO.File]::ReadAllText($srcPath, $utf8NoBom)
-        $newText = $newText.Replace('"vsm-core/pkg/vsm"', '"sherme-core/pkg/rutwisvpn"')
+        $newText = $newText.Replace('"vsm-core/pkg/vsm"', '"sherme-core/pkg/vsm"')
         $newText = $newText.Replace('"vsm-core/pkg/', '"sherme-core/pkg/')
         if ($f.RenamePkg) {
-            $newText = [regex]::Replace($newText, '(?m)^package vsm\b', 'package rutwisvpn')
+            $newText = [regex]::Replace($newText, '(?m)^package vsm\b', 'package vsm')
         }
         $oldText = if (Test-Path $dstPath) { [System.IO.File]::ReadAllText($dstPath, $utf8NoBom) } else { "" }
         if ($newText -ne $oldText) {

@@ -1,4 +1,4 @@
-package rutwisvpn
+package vsm
 
 // Инкрементальные O(1) мутации пользователей (VSM v4, WAL-путь панели).
 //

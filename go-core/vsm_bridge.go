@@ -15,7 +15,7 @@ import (
 
 	"sherme-core/pkg/camouflage"
 	"sherme-core/pkg/proto"
-	"sherme-core/pkg/rutwisvpn"
+	"sherme-core/pkg/vsm"
 )
 
 func needsVsmBackend(node *ServerNode) bool {
@@ -23,7 +23,7 @@ func needsVsmBackend(node *ServerNode) bool {
 		return false
 	}
 	p := strings.ToLower(strings.TrimSpace(node.Protocol))
-	return p == "vsm" || p == "rpn" || p == "rutwis"
+	return p == "vsm" || p == "rpn"
 }
 
 func defaultVsmBaseURL(node *ServerNode) string {
@@ -69,18 +69,18 @@ func vsmBaseHost(node *ServerNode) string {
 }
 
 // BuildVsmClientConfig собирает конфигурацию VSM (Video Segment Masking) SDK для Android клиента.
-func BuildVsmClientConfig(node *ServerNode, s AppSettings) (rutwisvpn.ClientConfig, error) {
+func BuildVsmClientConfig(node *ServerNode, s AppSettings) (vsm.ClientConfig, error) {
 	if node == nil {
-		return rutwisvpn.ClientConfig{}, fmt.Errorf("пустая конфигурация узла VSM")
+		return vsm.ClientConfig{}, fmt.Errorf("пустая конфигурация узла VSM")
 	}
 	serverPub := strings.TrimSpace(node.PublicKey)
 	userPSK := strings.TrimSpace(firstNonEmpty(node.Password, node.UUID, node.PreSharedKey))
 	if serverPub == "" || userPSK == "" {
-		return rutwisvpn.ClientConfig{}, fmt.Errorf("для VSM требуются serverPubHex и userPskHex")
+		return vsm.ClientConfig{}, fmt.Errorf("для VSM требуются serverPubHex и userPskHex")
 	}
 	baseURL := strings.TrimSpace(firstNonEmpty(node.VsmBaseURL, defaultVsmBaseURL(node)))
 	if baseURL == "" {
-		return rutwisvpn.ClientConfig{}, fmt.Errorf("для VSM требуется baseUrl или адрес сервера")
+		return vsm.ClientConfig{}, fmt.Errorf("для VSM требуется baseUrl или адрес сервера")
 	}
 	if !strings.Contains(baseURL, "://") {
 		baseURL = "https://" + baseURL
@@ -129,7 +129,7 @@ func BuildVsmClientConfig(node *ServerNode, s AppSettings) (rutwisvpn.ClientConf
 		}
 	}
 
-	return rutwisvpn.ClientConfig{
+	return vsm.ClientConfig{
 		Transport: strings.TrimSpace(node.VsmTransport),
 		XHTTPMode: strings.TrimSpace(node.VsmXHTTPMode),
 		PoolSize:  poolSize,
@@ -180,7 +180,7 @@ func BuildVsmClientConfig(node *ServerNode, s AppSettings) (rutwisvpn.ClientConf
 }
 
 type vsmBridgeSession struct {
-	client   *rutwisvpn.Client
+	client   *vsm.Client
 	cancel   context.CancelFunc
 	listener net.Listener
 	port     int
@@ -218,7 +218,7 @@ func startVsmBridgeSession(node *ServerNode, settings AppSettings, protect Mobil
 		}
 	}
 
-	cli, err := rutwisvpn.NewClient(cfg)
+	cli, err := vsm.NewClient(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("ошибка инициализации VSM: %w", err)
 	}
@@ -299,7 +299,7 @@ func startVsmBridgeSession(node *ServerNode, settings AppSettings, protect Mobil
 	}, nil
 }
 
-func handleVsmSocks5(conn net.Conn, client *rutwisvpn.Client) {
+func handleVsmSocks5(conn net.Conn, client *vsm.Client) {
 	defer conn.Close()
 	if tc, ok := conn.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
@@ -380,7 +380,7 @@ func handleVsmSocks5(conn net.Conn, client *rutwisvpn.Client) {
 	_, _ = conn.Write([]byte{0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 }
 
-func handleVsmSocks5UDPAssociate(tcpCtrl net.Conn, client *rutwisvpn.Client) {
+func handleVsmSocks5UDPAssociate(tcpCtrl net.Conn, client *vsm.Client) {
 	udpLn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
 	if err != nil {
 		_, _ = tcpCtrl.Write([]byte{0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0})

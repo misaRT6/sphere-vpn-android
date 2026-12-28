@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"sherme-core/pkg/proto"
-	"sherme-core/pkg/rutwisvpn"
+	"sherme-core/pkg/vsm"
 )
 
 func TestMobileParserAllProtocolsAndVSM(t *testing.T) {
@@ -139,7 +139,7 @@ func TestMobileVSMLoopbackTunnel(t *testing.T) {
 	siteSrv := httptest.NewServer(mux)
 	defer siteSrv.Close()
 
-	edgeHandler, err := rutwisvpn.NewEdgeHandler(rutwisvpn.ServerConfig{
+	edgeHandler, err := vsm.NewEdgeHandler(vsm.ServerConfig{
 		RelayUpstream: siteSrv.URL,
 		ServerPrivHex: privHex,
 		AllowPrivate:  true,

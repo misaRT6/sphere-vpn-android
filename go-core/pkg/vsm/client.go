@@ -1,4 +1,4 @@
-package rutwisvpn
+package vsm
 
 import (
 	"context"

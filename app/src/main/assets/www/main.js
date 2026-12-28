@@ -641,7 +641,7 @@ function formatProtocolBadge(srv) {
     const eng = (srv.jsonEngine || srv.network || "auto").toUpperCase();
     return cnt > 0 ? `AUTO-${eng} (${cnt})` : `AUTO-${eng}`;
   }
-  if (rawProto === "vsm" || rawProto === "rpn" || rawProto === "rutwis") {
+  if (rawProto === "vsm" || rawProto === "rpn") {
     return "VSM-wss-tls";
   }
   const capProto = rawProto.charAt(0).toUpperCase() + rawProto.slice(1);

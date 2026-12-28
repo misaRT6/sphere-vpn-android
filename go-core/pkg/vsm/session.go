@@ -1,4 +1,4 @@
-package rutwisvpn
+package vsm
 
 // Единый lifecycle аутентифицированной сессии EdgeServer — общий для всех трёх
 // транспортов (WS, XHTTP stream-one, XHTTP packet-up). До выделения этого файла

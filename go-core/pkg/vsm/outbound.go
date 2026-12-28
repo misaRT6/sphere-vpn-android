@@ -1,4 +1,4 @@
-package rutwisvpn
+package vsm
 
 // Server-Side Domain Outbound Routing (VSM v5).
 //

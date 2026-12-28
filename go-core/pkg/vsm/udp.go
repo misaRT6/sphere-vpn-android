@@ -1,4 +1,4 @@
-package rutwisvpn
+package vsm
 
 // UDP Full-Cone NAT + fast-path (UDP-over-VSM для звонков/игр/HTTP3).
 //

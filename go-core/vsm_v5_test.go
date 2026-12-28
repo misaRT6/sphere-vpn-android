@@ -1,7 +1,7 @@
 package shermecore
 
 // Тесты проводки VSM v5 (host/fp/ech/mtu/h3/chaff): парсинг vsm:// URI и
-// client.json, канонический URI round-trip, проводка в rutwisvpn.ClientConfig.
+// client.json, канонический URI round-trip, проводка в vsm.ClientConfig.
 
 import (
 	"encoding/json"
@@ -149,7 +149,7 @@ func TestVsmV5CanonicalURIRoundTrip(t *testing.T) {
 }
 
 // TestBuildVsmClientConfigV5 — v5-параметры доезжают до конфига ядра
-// (rutwisvpn.ClientConfig + camouflage.Config), имена полей сверены с ядром.
+// (vsm.ClientConfig + camouflage.Config), имена полей сверены с ядром.
 func TestBuildVsmClientConfigV5(t *testing.T) {
 	node := &ServerNode{
 		Protocol:           "vsm",

@@ -1,4 +1,4 @@
-package rutwisvpn
+package vsm
 
 // Лимит устройств по HWID (VSM v5, анти-слив слой 2).
 //

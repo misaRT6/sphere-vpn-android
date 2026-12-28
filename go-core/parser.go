@@ -181,7 +181,7 @@ func extractURIsFromText(text string) []string {
 		"vless://", "vmess://", "hysteria2://", "hy2://",
 		"trojan://", "ss://", "socks5://", "socks://",
 		"tuic://", "wireguard://", "wg://", "awg://",
-		"vsm://", "rpn://", "rutwis://",
+		"vsm://", "rpn://",
 	}
 
 	var results []string
@@ -245,7 +245,7 @@ func parseSingleURI(line string, subID string) *ServerNode {
 		node, err = parseTUIC(line, subID)
 	case strings.HasPrefix(lower, "wireguard://"), strings.HasPrefix(lower, "wg://"), strings.HasPrefix(lower, "awg://"):
 		node, err = parseWireGuardURI(line, subID)
-	case strings.HasPrefix(lower, "vsm://"), strings.HasPrefix(lower, "rpn://"), strings.HasPrefix(lower, "rutwis://"):
+	case strings.HasPrefix(lower, "vsm://"), strings.HasPrefix(lower, "rpn://"):
 		node, err = parseVsmURI(line, subID)
 	}
 
@@ -986,9 +986,7 @@ func normalizeShaperProfile(vals ...string) string {
 func parseVsmURI(uri string, subID string) (*ServerNode, error) {
 	normalized := uri
 	lower := strings.ToLower(normalized)
-	if strings.HasPrefix(lower, "rutwis://") {
-		normalized = "vsm://" + normalized[len("rutwis://"):]
-	} else if strings.HasPrefix(lower, "rpn://") {
+	if strings.HasPrefix(lower, "rpn://") {
 		normalized = "vsm://" + normalized[len("rpn://"):]
 	}
 	u, err := url.Parse(normalized)
@@ -1582,7 +1580,7 @@ func NodeToURI(s *ServerNode) string {
 			return "vmess://" + base64.StdEncoding.EncodeToString(data)
 		}
 
-	case "vsm", "rpn", "rutwis":
+	case "vsm", "rpn":
 		v := url.Values{}
 		if s.PublicKey != "" {
 			v.Set("pub", s.PublicKey)

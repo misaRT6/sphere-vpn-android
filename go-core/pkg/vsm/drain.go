@@ -1,4 +1,4 @@
-package rutwisvpn
+package vsm
 
 // Draining (VSM v4): управляемое завершение без разрыва живых сессий.
 //

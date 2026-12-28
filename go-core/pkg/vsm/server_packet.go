@@ -1,4 +1,4 @@
-package rutwisvpn
+package vsm
 
 // Server-side packet-up transport (xhttpMode "packet-up").
 //

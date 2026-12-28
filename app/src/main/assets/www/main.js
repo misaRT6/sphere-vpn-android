@@ -650,7 +650,7 @@ function formatProtocolBadge(srv) {
   return `${capProto}-${net}-${sec}`;
 }
 
-// Компактные бейджи VSM v3/v4 в списке серверов. Показываем только когда
+// Компактные бейджи VSM v3/v4/v5 в списке серверов. Показываем только когда
 // соответствующее поле реально задано в конфигурации узла.
 function formatVsmBadges(srv) {
   const badges = [];
@@ -659,6 +659,14 @@ function formatVsmBadges(srv) {
   if (srv.vsmFallbackCdns) badges.push({ label: "Multi-CDN", title: "Резервные CDN: " + srv.vsmFallbackCdns });
   if (srv.vsmShaperProfile) badges.push({ label: "Shaper·" + srv.vsmShaperProfile, title: "ML-DPI shaper: " + srv.vsmShaperProfile });
   if (srv.vsmCamouflagePresetFile) badges.push({ label: "Preset", title: "Пресет камуфляжа: " + srv.vsmCamouflagePresetFile });
+  // VSM v5: ECH, браузерный профиль, H3 decoy, domain fronting, chaff.
+  if (srv.vsmEchEnabled) badges.push({ label: "ECH", title: "Encrypted ClientHello (SNI шифруется целиком)" });
+  if (srv.vsmBrowserProfile === "firefox135") badges.push({ label: "FF135", title: "Браузерный профиль Firefox 135" });
+  if (srv.vsmBrowserProfile === "safari18") badges.push({ label: "Safari18", title: "Браузерный профиль Safari 18" });
+  if (srv.vsmBrowserProfile === "random") badges.push({ label: "FP·random", title: "Случайный браузерный профиль (фиксируется на сессию)" });
+  if (srv.vsmH3Decoy) badges.push({ label: "H3", title: "HTTP/3 (QUIC) decoy-запросы" });
+  if (srv.vsmHostHeader) badges.push({ label: "Front", title: "Domain fronting: Host=" + srv.vsmHostHeader });
+  if (srv.vsmBackgroundChaff) badges.push({ label: "Chaff", title: "Фоновые decoy-GET в простое" });
   return badges.map(b => `<span class="vsm-badge" title="${escapeHtml(b.title)}">${escapeHtml(b.label)}</span>`).join("");
 }
 

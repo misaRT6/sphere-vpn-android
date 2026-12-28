@@ -139,6 +139,13 @@ func BuildVsmClientConfig(node *ServerNode, s AppSettings) (rutwisvpn.ClientConf
 		PQPublicKey:          strings.TrimSpace(node.VsmPQPublicKey),
 		ShaperProfile:        strings.TrimSpace(node.VsmShaperProfile),
 		CamouflagePresetFile: strings.TrimSpace(node.VsmCamouflagePresetFile),
+		// VSM v5: domain fronting, браузерный профиль, MTU-хинт, H3 decoy, chaff.
+		// ECH идёт только через Camouflage.ECHEnabled (в ClientConfig поля нет).
+		HostHeader:      strings.TrimSpace(node.VsmHostHeader),
+		BrowserProfile:  strings.TrimSpace(node.VsmBrowserProfile),
+		MtuHint:         node.VsmMTUHint,
+		H3Decoy:         node.VsmH3Decoy,
+		BackgroundChaff: node.VsmBackgroundChaff,
 		ServerPubHex:    serverPub,
 		UserPSKHex:      userPSK,
 		RotationMinutes: rotMin,
@@ -150,6 +157,11 @@ func BuildVsmClientConfig(node *ServerNode, s AppSettings) (rutwisvpn.ClientConf
 			HandshakeTimeoutSec: 45,
 			InsecureSkipVerify:  node.Insecure,
 			FallbackChannels:    fallbackChans,
+			// VSM v5: ECH (Encrypted ClientHello) и браузерный профиль —
+			// согласованные поля движка декоя.
+			ECHEnabled:     node.VsmECHEnabled,
+			BrowserProfile: strings.TrimSpace(node.VsmBrowserProfile),
+			HostHeader:     strings.TrimSpace(node.VsmHostHeader),
 			TLSFragment: camouflage.TLSFragConfig{
 				Enabled:       fragEnabled,
 				LengthMin:     40,

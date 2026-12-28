@@ -67,12 +67,30 @@ class MainActivity : ComponentActivity(), EventBridge {
         ActivityResultContracts.RequestPermission()
     ) { }
 
+    /**
+     * Цвет системных баров (терминальный фон #09090B) без deprecated
+     * Window.setStatusBarColor/setNavigationBarColor (deprecated в API 35):
+     * на API 35+ фон задаётся через edge-to-edge (WindowCompat) — бары
+     * наследуют фон окна; ниже — прежний явный цвет через совместимый сеттер.
+     */
+    private fun applySystemBarColors() {
+        val bg = android.graphics.Color.parseColor("#09090B")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            // Edge-to-edge включён (WindowCompat.setDecorFitsSystemWindows выше):
+            // системные бары рисуются поверх фона окна — deprecated-сеттеры не нужны.
+            return
+        }
+        @Suppress("DEPRECATION")
+        window.statusBarColor = bg
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = bg
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
-        window.statusBarColor = Color.parseColor("#09090B")
-        window.navigationBarColor = Color.parseColor("#09090B")
+        applySystemBarColors()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

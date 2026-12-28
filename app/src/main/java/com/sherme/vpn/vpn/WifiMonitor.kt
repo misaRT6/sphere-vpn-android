@@ -7,6 +7,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.util.Log
 import shermecore.Shermecore
 import org.json.JSONArray
@@ -17,7 +18,8 @@ import org.json.JSONObject
  *
  * Права на Android 10+ (документируется для ревью):
  * - Чтение SSID формально требует ACCESS_FINE_LOCATION (и включённой геолокации),
- *   иначе WifiManager.getConnectionInfo().getSSID() возвращает "<unknown ssid>".
+ *   иначе SSID возвращает "<unknown ssid>" (transportInfo на API 31+ или
+ *   WifiManager.getConnectionInfo() на старых API).
  * - Мы НЕ запрашиваем Location жёстко: если SSID недоступен, монитор просто
  *   бездействует (graceful degradation), а пользователь может включить
  *   авто-подключение «на любой сети» через существующую настройку AutoConnect.
@@ -32,6 +34,10 @@ object WifiMonitor {
     /**
      * Возвращает текущий SSID или null, если он недоступен (нет Wi-Fi,
      * нет разрешения Location, геолокация выключена).
+     *
+     * API-safe: на API 31+ SSID берётся из NetworkCapabilities.transportInfo
+     * (WifiInfo без deprecated WifiManager.getConnectionInfo); на старых API —
+     * прежний путь через WifiManager с @Suppress("DEPRECATION").
      */
     @SuppressLint("MissingPermission")
     @JvmStatic
@@ -42,10 +48,15 @@ object WifiMonitor {
             val caps = cm.getNetworkCapabilities(network) ?: return null
             if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return null
 
-            val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
-                ?: return null
-            val info: WifiInfo = wifi.connectionInfo ?: return null
-            val raw = info.ssid ?: return null
+            val info: WifiInfo? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // API 31+: transportInfo — рекомендуемый источник WifiInfo.
+                caps.transportInfo as? WifiInfo
+            } else {
+                val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
+                @Suppress("DEPRECATION")
+                wifi?.connectionInfo
+            }
+            val raw = info?.ssid ?: return null
             val ssid = raw.removeSurrounding("\"")
             if (ssid.isBlank() || ssid == UNKNOWN_SSID) null else ssid
         }.getOrNull()

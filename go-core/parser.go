@@ -87,6 +87,13 @@ type ServerNode struct {
 	VsmPQPublicKey          string `json:"vsmPqPublicKey,omitempty"`
 	VsmShaperProfile        string `json:"vsmShaperProfile,omitempty"`
 	VsmCamouflagePresetFile string `json:"vsmCamouflagePresetFile,omitempty"`
+	// VSM v5: domain fronting, браузерный профиль, ECH, MTU-хинт, H3 decoy, chaff
+	VsmHostHeader      string `json:"vsmHostHeader,omitempty"`
+	VsmBrowserProfile  string `json:"vsmBrowserProfile,omitempty"`
+	VsmECHEnabled      bool   `json:"vsmEchEnabled,omitempty"`
+	VsmMTUHint         int    `json:"vsmMtuHint,omitempty"`
+	VsmH3Decoy         bool   `json:"vsmH3Decoy,omitempty"`
+	VsmBackgroundChaff bool   `json:"vsmBackgroundChaff,omitempty"`
 	// Мульти-серверные JSON-конфиги (sing-box urltest / Xray leastPing balancer)
 	RawJSON    string        `json:"rawJson,omitempty"`
 	JSONEngine string        `json:"jsonEngine,omitempty"`
@@ -1064,6 +1071,11 @@ func parseVsmURI(uri string, subID string) (*ServerNode, error) {
 	shaper := normalizeShaperProfile(q.Get("shaper"), q.Get("shaperProfile"), q.Get("shaper_profile"))
 	preset := firstNonEmpty(q.Get("preset"), q.Get("presetFile"), q.Get("camouflagePreset"))
 
+	// VSM v5: domain fronting, браузерный профиль, ECH, MTU-хинт, H3 decoy, chaff.
+	hostHeader := firstNonEmpty(q.Get("host"), q.Get("hostHeader"))
+	browserProfile := normalizeVsmBrowserProfile(firstNonEmpty(q.Get("fp"), q.Get("browserProfile")))
+	mtuHint := asInt(q.Get("mtu"), 0)
+
 	remark := cleanRemark(u.Fragment, fmt.Sprintf("VSM %s", sni))
 	node := &ServerNode{
 		ID:                      newNodeID(),
@@ -1097,6 +1109,12 @@ func parseVsmURI(uri string, subID string) (*ServerNode, error) {
 		VsmPQPublicKey:          pqKey,
 		VsmShaperProfile:        shaper,
 		VsmCamouflagePresetFile: preset,
+		VsmHostHeader:           hostHeader,
+		VsmBrowserProfile:       browserProfile,
+		VsmECHEnabled:           isTrueParam(q.Get("ech")),
+		VsmMTUHint:              mtuHint,
+		VsmH3Decoy:              isTrueParam(q.Get("h3")),
+		VsmBackgroundChaff:      isTrueParam(q.Get("chaff")),
 	}
 	return node, nil
 }
@@ -1112,6 +1130,13 @@ func parseVsmClientJSON(input string, subID string) (*ServerNode, error) {
 		RotationMinutes int    `json:"rotationMinutes"`
 		PQPublicKey     string `json:"pqPublicKey"`
 		ShaperProfile   string `json:"shaperProfile"`
+		// VSM v5: domain fronting, браузерный профиль, ECH, MTU-хинт, H3 decoy, chaff.
+		HostHeader      string `json:"hostHeader"`
+		BrowserProfile  string `json:"browserProfile"`
+		ECHEnabled      bool   `json:"echEnabled"`
+		MtuHint         int    `json:"mtuHint"`
+		H3Decoy         bool   `json:"h3Decoy"`
+		BackgroundChaff bool   `json:"backgroundChaff"`
 		Camouflage      struct {
 			BaseURL            string   `json:"baseUrl"`
 			FallbackBaseURLs   []string `json:"fallbackBaseUrls"`
@@ -1202,6 +1227,12 @@ func parseVsmClientJSON(input string, subID string) (*ServerNode, error) {
 		VsmPQPublicKey:          validVsmPQKey(raw.PQPublicKey),
 		VsmShaperProfile:        normalizeShaperProfile(raw.ShaperProfile),
 		VsmCamouflagePresetFile: strings.TrimSpace(raw.Camouflage.PresetFile),
+		VsmHostHeader:           strings.TrimSpace(raw.HostHeader),
+		VsmBrowserProfile:       normalizeVsmBrowserProfile(raw.BrowserProfile),
+		VsmECHEnabled:           raw.ECHEnabled,
+		VsmMTUHint:              raw.MtuHint,
+		VsmH3Decoy:              raw.H3Decoy,
+		VsmBackgroundChaff:      raw.BackgroundChaff,
 	}
 	node.RawURI = NodeToURI(node)
 	return node, nil
@@ -1258,6 +1289,14 @@ func dialIPv4WithDNSFallback(ctx context.Context, network, addr string) (net.Con
 }
 
 func FetchSubscriptionBody(subURL string) (string, error) {
+	return fetchSubscriptionBodyWithHWID(subURL, DeviceHWID(""))
+}
+
+// fetchSubscriptionBodyWithHWID — загрузка подписки с device-binding (VSM v5):
+// X-Device-ID: <hwid> на каждый запрос и ?hwid=<hwid> для VSM-подписок
+// (панель VSM считает устройства по hwid на /sub/<token>). hwid пуст — без
+// привязки (совместимость со старыми серверами).
+func fetchSubscriptionBodyWithHWID(subURL, hwid string) (string, error) {
 	client := &http.Client{
 		Timeout: 20 * time.Second,
 		Transport: &http.Transport{
@@ -1272,6 +1311,17 @@ func FetchSubscriptionBody(subURL string) (string, error) {
 	req.Header.Set("User-Agent", "v2rayN/6.23; clash.meta/1.14.0; sing-box/1.9.0; Sherme/2.0")
 	req.Header.Set("Accept", "*/*")
 	req.Header.Set("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
+	if hw := strings.TrimSpace(hwid); hw != "" {
+		req.Header.Set(DeviceHWIDHeader, hw)
+		// VSM-подписки (/sub/<token>): hwid дополнительно в query — сервер
+		// панели читает и заголовок, и параметр; параметр выживает редиректы.
+		if u, perr := url.Parse(subURL); perr == nil && isVsmSubURL(u) {
+			q := u.Query()
+			q.Set("hwid", hw)
+			u.RawQuery = q.Encode()
+			req.URL = u
+		}
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -1297,6 +1347,15 @@ func newNodeID() string {
 	return fmt.Sprintf("node-%d-%d", time.Now().UnixNano(), idCounter)
 }
 
+// isVsmSubURL — VSM-подписка панели: путь содержит /sub/ (панель VSM Control
+// раздаёт профили через /sub/<token>?hwid=...).
+func isVsmSubURL(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(u.Path), "/sub/")
+}
+
 func parsePortOrDefault(s string, def int) int {
 	if i, err := strconv.Atoi(strings.TrimSpace(s)); err == nil && i > 0 {
 		return i
@@ -1316,6 +1375,23 @@ func cleanRemark(frag, fallback string) string {
 func isTrueParam(v string) bool {
 	v = strings.ToLower(strings.TrimSpace(v))
 	return v == "1" || v == "true" || v == "yes"
+}
+
+// normalizeVsmBrowserProfile — каноническое имя браузерного профиля VSM v5
+// (chrome133 | firefox135 | safari18 | random). Неизвестное/пустое — "" (ядро
+// само применит default chrome133).
+func normalizeVsmBrowserProfile(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "chrome133", "chrome":
+		return "chrome133"
+	case "firefox135", "firefox":
+		return "firefox135"
+	case "safari18", "safari":
+		return "safari18"
+	case "random":
+		return "random"
+	}
+	return ""
 }
 
 func decodeBase64Flexible(s string) (string, error) {
@@ -1563,6 +1639,25 @@ func NodeToURI(s *ServerNode) string {
 		}
 		if s.VsmCamouflagePresetFile != "" {
 			v.Set("preset", s.VsmCamouflagePresetFile)
+		}
+		// VSM v5: domain fronting, браузерный профиль, ECH, MTU-хинт, H3 decoy, chaff.
+		if s.VsmHostHeader != "" {
+			v.Set("host", s.VsmHostHeader)
+		}
+		if s.VsmBrowserProfile != "" {
+			v.Set("fp", s.VsmBrowserProfile)
+		}
+		if s.VsmECHEnabled {
+			v.Set("ech", "1")
+		}
+		if s.VsmMTUHint > 0 {
+			v.Set("mtu", strconv.Itoa(s.VsmMTUHint))
+		}
+		if s.VsmH3Decoy {
+			v.Set("h3", "1")
+		}
+		if s.VsmBackgroundChaff {
+			v.Set("chaff", "1")
 		}
 		userPSK := firstNonEmpty(s.Password, s.UUID, s.PreSharedKey)
 		qs := ""

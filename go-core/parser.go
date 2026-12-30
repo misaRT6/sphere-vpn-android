@@ -952,17 +952,18 @@ func parseWireGuardConf(confText string, subID string) (*ServerNode, error) {
 	}, nil
 }
 
-// validVsmPQKey проверяет base64url ML-KEM-768 ключ сервера; битый ключ
-// превращается в пустую строку — клиент откатится на классический X25519 handshake.
-func validVsmPQKey(s string) string {
+// parseVsmPQKey проверяет base64url ML-KEM-768 ключ сервера.
+// Пустое значение — классический X25519; явно переданный, но повреждённый ключ
+// отклоняется ошибкой (без молчаливого понижения PQ -> Classic).
+func parseVsmPQKey(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return ""
+		return "", nil
 	}
 	if _, err := proto.ParsePQPublicKeyB64(s); err != nil {
-		return ""
+		return "", fmt.Errorf("invalid pqPublicKey: %w", err)
 	}
-	return s
+	return s, nil
 }
 
 // normalizeShaperProfile приводит профиль ML-DPI шейпера к каноническому виду.
@@ -1065,7 +1066,10 @@ func parseVsmURI(uri string, subID string) (*ServerNode, error) {
 		resolvedIP = ip.String()
 	}
 
-	pqKey := validVsmPQKey(firstNonEmpty(q.Get("pq"), q.Get("pqPublicKey"), q.Get("pq_public_key")))
+	pqKey, err := parseVsmPQKey(firstNonEmpty(q.Get("pq"), q.Get("pqPublicKey"), q.Get("pq_public_key")))
+	if err != nil {
+		return nil, err
+	}
 	shaper := normalizeShaperProfile(q.Get("shaper"), q.Get("shaperProfile"), q.Get("shaper_profile"))
 	preset := firstNonEmpty(q.Get("preset"), q.Get("presetFile"), q.Get("camouflagePreset"))
 
@@ -1194,6 +1198,11 @@ func parseVsmClientJSON(input string, subID string) (*ServerNode, error) {
 	eco := raw.Camouflage.EcoCache.Enabled
 	remark := firstNonEmpty(strings.TrimSpace(raw.Name), fmt.Sprintf("VSM %s", firstNonEmpty(sni, host)))
 
+	pqKey, err := parseVsmPQKey(raw.PQPublicKey)
+	if err != nil {
+		return nil, err
+	}
+
 	node := &ServerNode{
 		ID:                      newNodeID(),
 		Name:                    remark,
@@ -1222,7 +1231,7 @@ func parseVsmClientJSON(input string, subID string) (*ServerNode, error) {
 		VsmTransport:            strings.TrimSpace(raw.Transport),
 		VsmXHTTPMode:            strings.TrimSpace(raw.XHTTPMode),
 		VsmFallbackCDNs:         strings.Join(raw.Camouflage.FallbackBaseURLs, ","),
-		VsmPQPublicKey:          validVsmPQKey(raw.PQPublicKey),
+		VsmPQPublicKey:          pqKey,
 		VsmShaperProfile:        normalizeShaperProfile(raw.ShaperProfile),
 		VsmCamouflagePresetFile: strings.TrimSpace(raw.Camouflage.PresetFile),
 		VsmHostHeader:           strings.TrimSpace(raw.HostHeader),
@@ -1290,16 +1299,33 @@ func FetchSubscriptionBody(subURL string) (string, error) {
 	return fetchSubscriptionBodyWithHWID(subURL, DeviceHWID(""))
 }
 
-// fetchSubscriptionBodyWithHWID — загрузка подписки с device-binding (VSM v5):
-// X-Device-ID: <hwid> на каждый запрос и ?hwid=<hwid> для VSM-подписок
-// (панель VSM считает устройства по hwid на /sub/<token>). hwid пуст — без
-// привязки (совместимость со старыми серверами).
+// fetchSubscriptionBodyWithHWID — загрузка подписки с device-binding (VSM v5)
+// и строгой проверкой TLS-сертификата. HWID передаётся только в заголовках
+// X-Device-ID / X-VSM-HWID (без утечки в URL query string).
 func fetchSubscriptionBodyWithHWID(subURL, hwid string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(subURL))
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+		return "", fmt.Errorf("некорректный URL подписки")
+	}
 	client := &http.Client{
 		Timeout: 20 * time.Second,
 		Transport: &http.Transport{
 			DialContext:     dialIPv4WithDNSFallback,
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("слишком много редиректов подписки")
+			}
+			if parsed.Scheme == "https" && req.URL.Scheme != "https" {
+				return fmt.Errorf("редирект с HTTPS на небезопасный %s запрещён", req.URL.Scheme)
+			}
+			if !strings.EqualFold(req.URL.Host, parsed.Host) {
+				req.Header.Del(DeviceHWIDHeader)
+				req.Header.Del("X-VSM-HWID")
+				req.Header.Del("Referer")
+			}
+			return nil
 		},
 	}
 	req, err := http.NewRequest("GET", subURL, nil)
@@ -1311,14 +1337,7 @@ func fetchSubscriptionBodyWithHWID(subURL, hwid string) (string, error) {
 	req.Header.Set("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
 	if hw := strings.TrimSpace(hwid); hw != "" {
 		req.Header.Set(DeviceHWIDHeader, hw)
-		// VSM-подписки (/sub/<token>): hwid дополнительно в query — сервер
-		// панели читает и заголовок, и параметр; параметр выживает редиректы.
-		if u, perr := url.Parse(subURL); perr == nil && isVsmSubURL(u) {
-			q := u.Query()
-			q.Set("hwid", hw)
-			u.RawQuery = q.Encode()
-			req.URL = u
-		}
+		req.Header.Set("X-VSM-HWID", hw)
 	}
 
 	resp, err := client.Do(req)
@@ -1331,7 +1350,7 @@ func fetchSubscriptionBodyWithHWID(subURL, hwid string) (string, error) {
 		return "", fmt.Errorf("HTTP status %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
 		return "", err
 	}

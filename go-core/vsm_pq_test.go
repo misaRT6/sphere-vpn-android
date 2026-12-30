@@ -68,17 +68,13 @@ func TestParseVsmURIShaperAliases(t *testing.T) {
 	}
 }
 
-func TestParseVsmURIBrokenPQKeyFallsBackToClassic(t *testing.T) {
-	// Битый base64 в &pq= — ключ отбрасывается, узел остаётся рабочим
-	// (классический X25519 handshake).
+func TestParseVsmURIBrokenPQKeyRejected(t *testing.T) {
+	// Битый base64 в &pq= должен отклоняться при импорте, а не молча понижаться до Classic.
 	for _, bad := range []string{"!!!not-base64!!!", "tooshort", "aGVsbG8="} {
 		uri := "vsm://pskhex@cdn.example.com:443?pub=serverpubhex&baseUrl=https://cdn.example.com&pq=" + bad + "&shaper=off"
 		nodes := ParseRawLinks(uri, "sub1")
-		if len(nodes) != 1 {
-			t.Fatalf("pq=%q: expected 1 node, got %d", bad, len(nodes))
-		}
-		if got := nodes[0].VsmPQPublicKey; got != "" {
-			t.Errorf("pq=%q: VsmPQPublicKey = %q, want empty", bad, got)
+		if len(nodes) != 0 {
+			t.Fatalf("pq=%q: expected broken PQ key to be rejected (0 nodes), got %d", bad, len(nodes))
 		}
 	}
 }

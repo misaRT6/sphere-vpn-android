@@ -86,7 +86,12 @@ func BuildVsmClientConfig(node *ServerNode, s AppSettings) (vsm.ClientConfig, er
 		baseURL = "https://" + baseURL
 	}
 
-	edgeIP := strings.TrimSpace(firstNonEmpty(node.VsmEdgeIP, node.ResolvedIP))
+	// Явный EdgeIP берётся только из VsmEdgeIP (не из ResolvedIP при наличии
+	// fallback CDN или H3Decoy — иначе ломается Multi-CDN failover и отключается H3).
+	edgeIP := strings.TrimSpace(node.VsmEdgeIP)
+	if edgeIP == "" && node.VsmFallbackCDNs == "" && !node.VsmH3Decoy {
+		edgeIP = strings.TrimSpace(node.ResolvedIP)
+	}
 	if edgeIP == "" && net.ParseIP(strings.TrimSpace(node.Server)) != nil {
 		edgeIP = strings.TrimSpace(node.Server)
 	}
@@ -210,7 +215,9 @@ func startVsmBridgeSession(node *ServerNode, settings AppSettings, protect Mobil
 	if cfg.Camouflage.EdgeIP == "" {
 		if u, uErr := url.Parse(cfg.Camouflage.BaseURL); uErr == nil && u.Hostname() != "" {
 			if ip, resErr := resolveIPv4WithFallback(context.Background(), u.Hostname()); resErr == nil && ip != "" {
-				cfg.Camouflage.EdgeIP = ip
+				if len(cfg.Camouflage.FallbackBaseURLs) == 0 && !cfg.H3Decoy {
+					cfg.Camouflage.EdgeIP = ip
+				}
 				if node.ResolvedIP == "" {
 					node.ResolvedIP = ip
 				}

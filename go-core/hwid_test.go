@@ -102,13 +102,14 @@ func TestFetchSubscriptionBodySendsHWIDHeader(t *testing.T) {
 	}
 }
 
-// TestFetchSubscriptionBodyVSMSubAddsHWIDQuery — для /sub/ подписок hwid
-// дополнительно передаётся в query (?hwid=...).
-func TestFetchSubscriptionBodyVSMSubAddsHWIDQuery(t *testing.T) {
-	var gotQuery, gotHeader string
+// TestFetchSubscriptionBodyVSMSubSendsHWIDHeadersOnly — для /sub/ подписок hwid
+// передаётся только в заголовках (X-Device-ID и X-VSM-HWID), без утечки в query.
+func TestFetchSubscriptionBodyVSMSubSendsHWIDHeadersOnly(t *testing.T) {
+	var gotQuery, gotHeader, gotVsmHeader string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.Query().Get("hwid")
 		gotHeader = r.Header.Get(DeviceHWIDHeader)
+		gotVsmHeader = r.Header.Get("X-VSM-HWID")
 		_, _ = w.Write([]byte("vsm://psk@edge.example.com?pub=aa#node"))
 	}))
 	defer srv.Close()
@@ -117,11 +118,14 @@ func TestFetchSubscriptionBodyVSMSubAddsHWIDQuery(t *testing.T) {
 	if _, err := fetchSubscriptionBodyWithHWID(srv.URL+"/sub/abcdef123", hwid); err != nil {
 		t.Fatalf("fetchSubscriptionBodyWithHWID: %v", err)
 	}
-	if gotQuery != hwid {
-		t.Fatalf("?hwid = %q, want %q", gotQuery, hwid)
+	if gotQuery != "" {
+		t.Fatalf("?hwid leaked in query = %q, want empty", gotQuery)
 	}
 	if gotHeader != hwid {
 		t.Fatalf("X-Device-ID = %q, want %q", gotHeader, hwid)
+	}
+	if gotVsmHeader != hwid {
+		t.Fatalf("X-VSM-HWID = %q, want %q", gotVsmHeader, hwid)
 	}
 }
 

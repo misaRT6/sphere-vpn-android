@@ -579,7 +579,7 @@ func (m *MobileApp) updateSubscriptionsInternal() (map[string]interface{}, error
 
 	for _, sub := range subs {
 		m.emitLog(fmt.Sprintf("[SUB] Обновление %s...", sub.Name))
-		body, err := FetchSubscriptionBody(sub.URL)
+		body, err := fetchSubscriptionBodyWithHWID(sub.URL, DeviceHWID(m.baseDir))
 		if err != nil {
 			m.emitError(fmt.Sprintf("Ошибка подписки %s: %v", sub.Name, err))
 			continue
@@ -689,7 +689,7 @@ func CallAPI(method string, argsJSON string) (string, error) {
 		name := firstNonEmpty(strings.TrimSpace(argStr(0)), "Подписка")
 		subURL := strings.TrimSpace(argStr(1))
 		globalApp.emitLog(fmt.Sprintf("[SUB] Скачивание подписки %s...", name))
-		body, err := FetchSubscriptionBody(subURL)
+		body, err := fetchSubscriptionBodyWithHWID(subURL, DeviceHWID(globalApp.baseDir))
 		if err != nil {
 			globalApp.emitError("Ошибка загрузки подписки: " + err.Error())
 			return "", err
@@ -1028,7 +1028,7 @@ func CallAPI(method string, argsJSON string) (string, error) {
 			Timeout: 25 * time.Second,
 			Transport: &http.Transport{
 				Proxy:           http.ProxyURL(pURL),
-				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 			},
 		}
 		globalApp.emitLog("[SPEEDTEST] Загрузка тестового блока 10 МБ через VPN...")
@@ -1037,8 +1037,11 @@ func CallAPI(method string, argsJSON string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		n, _ := io.Copy(io.Discard, resp.Body)
+		n, copyErr := io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
+		if copyErr != nil && n == 0 {
+			return "", copyErr
+		}
 		sec := time.Since(start).Seconds()
 		if sec <= 0 {
 			sec = 0.1

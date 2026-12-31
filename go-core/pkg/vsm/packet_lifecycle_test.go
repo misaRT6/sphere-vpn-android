@@ -105,6 +105,7 @@ func TestPacketUpWriteFlushFIFOOrder(t *testing.T) {
 
 	// Собираем поток из ReorderBuffer параллельно.
 	var recv bytes.Buffer
+	var received atomic.Int64 // Only the reader goroutine accesses recv until recvDone.
 	recvDone := make(chan struct{})
 	go func() {
 		defer close(recvDone)
@@ -112,6 +113,7 @@ func TestPacketUpWriteFlushFIFOOrder(t *testing.T) {
 			select {
 			case chunk := <-reorder.Out():
 				recv.Write(chunk)
+				received.Store(int64(recv.Len()))
 			case <-reorder.Done():
 				return
 			}
@@ -154,7 +156,7 @@ func TestPacketUpWriteFlushFIFOOrder(t *testing.T) {
 	want := append([]byte(nil), acceptedStream.Bytes()...)
 	acceptedMu.Unlock()
 
-	for time.Now().Before(deadline) && recv.Len() < len(want) {
+	for time.Now().Before(deadline) && received.Load() < int64(len(want)) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	reorder.Close()
